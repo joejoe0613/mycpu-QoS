@@ -28,3 +28,7 @@ claudedocs/
 
 # Agent worktrees
 /.claude/
+
+# Scala Metals and local VS Code settings
+/.metals/
+/.vscode/settings.json

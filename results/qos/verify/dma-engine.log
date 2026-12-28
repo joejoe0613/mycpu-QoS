@@ -1,0 +1,25 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project ca2026-mycpu-qos-build from plugins.sbt...
+[info] loading project definition from /home/bb613/projects/ca2026-mycpu-qos/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to ca2026-mycpu (in build file:/home/bb613/projects/ca2026-mycpu-qos/)
+[info] compiling 1 Scala source to /home/bb613/projects/ca2026-mycpu-qos/5-soc/target/scala-2.13/classes ...
+[info] done compiling
+[info] compiling 1 Scala source to /home/bb613/projects/ca2026-mycpu-qos/5-soc/target/scala-2.13/test-classes ...
+[info] done compiling
+[info] DmaEngineSpec:
+[info] DmaPlannerSpec:
+[info] DmaEngine
+[info] DmaPlanner
+[info] - should copy four words and wait for the final response
+[info] - should check all rows, split both pages and preserve stalled plans
+[info] - should rewind on repeat and discard unissued plans on clear
+[info] - should handle stalls and independent AW and W handshakes
+[info] - should respect gaps and both page boundaries across strided rows
+[info] - should drain failures reject overlap and restart with zero gap
+[info] Run completed in 27 seconds, 444 milliseconds.
+[info] Total number of tests run: 6
+[info] Suites: completed 2, aborted 0
+[info] Tests: succeeded 6, failed 0, canceled 0, ignored 0, pending 0
+[info] All tests passed.
+[success] Total time: 36 s, completed 2026年12月28日 下午2:57:52
