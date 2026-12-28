@@ -1,0 +1,31 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project ca2026-mycpu-qos-build from plugins.sbt...
+[info] loading project definition from /home/bb613/projects/ca2026-mycpu-qos/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to ca2026-mycpu (in build file:/home/bb613/projects/ca2026-mycpu-qos/)
+[info] compiling 2 Scala sources to /home/bb613/projects/ca2026-mycpu-qos/5-soc/target/scala-2.13/classes ...
+[info] done compiling
+[info] compiling 1 Scala source to /home/bb613/projects/ca2026-mycpu-qos/5-soc/target/scala-2.13/test-classes ...
+[info] done compiling
+[info] DmaEngineSpec:
+[info] DmaEngine
+[info] DmaControlSpec:
+[info] DmaControl
+[info] - should copy four words and wait for the final response
+[info] - should keep sticky flags and gate irq across busy starts and W1C
+[info] - should handle stalls and independent AW and W handshakes
+[info] - should repeat the snapshot with gap and stop after a held AR
+[info] - should respect gaps and both page boundaries across strided rows
+[info] - should prioritize stop during start validation gap and final response
+[info] - should drain failures reject overlap and restart with zero gap
+[info] - should end repeat on descriptor read or write failure and allow restart
+[info] DmaPlannerSpec:
+[info] DmaPlanner
+[info] - should check all rows, split both pages and preserve stalled plans
+[info] - should rewind on repeat and discard unissued plans on clear
+[info] Run completed in 41 seconds, 543 milliseconds.
+[info] Total number of tests run: 10
+[info] Suites: completed 3, aborted 0
+[info] Tests: succeeded 10, failed 0, canceled 0, ignored 0, pending 0
+[info] All tests passed.
+[success] Total time: 52 s, completed 2026年12月28日 下午4:20:13

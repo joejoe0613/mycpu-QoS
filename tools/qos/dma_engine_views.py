@@ -1,12 +1,14 @@
-"""Prepare focused GTKWave views from the current DmaEngineSpec run."""
+"""Prepare focused GTKWave views from the current DMA run."""
 from pathlib import Path
 import shutil
 import sys
 
-out = Path("build/qos/dma-engine")
+control = "--control" in sys.argv
+suite = "DmaControlSpec" if control else "DmaEngineSpec"
+out = Path("build/qos/dma-control" if control else "build/qos/dma-engine")
 since = Path(sys.argv[1]).stat().st_mtime_ns
 paths = [p for p in Path(".").rglob("*.vcd")
-         if "DmaEngineSpec" in p.parts and p.stat().st_mtime_ns >= since]
+         if suite in p.parts and p.stat().st_mtime_ns >= since]
 
 
 def view(name, pattern, fields):
@@ -27,14 +29,22 @@ def view(name, pattern, fields):
             elif parts[0] == "$var" and stack[-1:] == ["dut"]:
                 key = parts[4]
                 signals[key] = ".".join(stack + [key]) + "".join(parts[5:-1])
+            elif (parts[0] == "$var" and stack[-2:] == ["dut", "core"]
+                  and parts[4] in ("gapCycles", "remaining")):
+                key = parts[4]
+                signals[key] = ".".join(stack + [key]) + "".join(parts[5:-1])
             elif parts[0] == "$enddefinitions":
                 break
 
     keys = ["clock", "io_busy"]
+    if control:
+        keys = "clock io_start io_stop io_repeatCopy io_busy".split()
+        if name == "status":
+            keys.extend("io_clearDone io_clearErr io_irqEnable".split())
     if name == "gap":
         keys.extend(k for k in ("gapCycles", "remaining") if k in signals)
     keys.extend("io_axi_" + field for field in fields.split())
-    keys.extend(["io_done", "io_error"])
+    keys.extend(["io_done", "io_err", "io_irq"] if control else ["io_done", "io_error"])
     lines = []
     for key in keys:
         if key not in signals:
@@ -49,12 +59,18 @@ def view(name, pattern, fields):
     print(f"gtkwave {out}/{name}.vcd {out}/{name}.gtkw")
 
 
-view("copy", "copy-four", """ar_valid ar_ready ar_bits_addr ar_bits_len
-     r_valid r_ready r_bits_data r_bits_last aw_valid aw_ready aw_bits_addr
-     w_valid w_ready w_bits_data w_bits_last b_valid b_ready""")
-view("stall", "handle-stalls", """ar_valid ar_ready r_valid r_ready r_bits_last
-     aw_valid aw_ready aw_bits_addr w_valid w_ready w_bits_data w_bits_last
-     b_valid b_ready""")
-view("gap", "respect-gaps", """ar_valid ar_ready ar_bits_addr ar_bits_len
-     r_valid r_bits_last aw_valid aw_ready aw_bits_addr aw_bits_len
-     w_valid w_ready w_bits_last b_valid b_ready""")
+if control:
+    view("status", "keep-sticky", """ar_valid ar_ready r_valid aw_valid
+         w_valid b_valid b_ready""")
+    view("repeat", "repeat-the-snapshot", """ar_valid ar_ready ar_bits_addr
+         r_valid aw_valid aw_bits_addr w_valid b_valid b_ready""")
+else:
+    view("copy", "copy-four", """ar_valid ar_ready ar_bits_addr ar_bits_len
+         r_valid r_ready r_bits_data r_bits_last aw_valid aw_ready aw_bits_addr
+         w_valid w_ready w_bits_data w_bits_last b_valid b_ready""")
+    view("stall", "handle-stalls", """ar_valid ar_ready r_valid r_ready r_bits_last
+         aw_valid aw_ready aw_bits_addr w_valid w_ready w_bits_data w_bits_last
+         b_valid b_ready""")
+    view("gap", "respect-gaps", """ar_valid ar_ready ar_bits_addr ar_bits_len
+         r_valid r_bits_last aw_valid aw_ready aw_bits_addr aw_bits_len
+         w_valid w_ready w_bits_last b_valid b_ready""")

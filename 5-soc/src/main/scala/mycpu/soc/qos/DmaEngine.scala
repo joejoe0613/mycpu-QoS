@@ -5,7 +5,7 @@ import chisel3._
 import chisel3.util._
 
 /** One descriptor at a time. Completion and failure are one-cycle notifications.
-  * The control wrapper will own sticky status and the software interface.
+  * The control wrapper owns sticky status and the software interface.
   */
 class DmaEngine(ramBase: BigInt, ramBytes: BigInt) extends Module {
   val io = IO(new Bundle {
@@ -14,6 +14,28 @@ class DmaEngine(ramBase: BigInt, ramBytes: BigInt) extends Module {
     val busy = Output(Bool())
     val done = Output(Bool())
     val error = Output(Bool())
+  })
+
+  private val core = Module(new DmaEngineCore(ramBase, ramBytes))
+  core.io.cmd <> io.cmd
+  io.axi <> core.io.axi
+  core.io.stop := false.B
+  core.io.repeatCopy := false.B
+  io.busy := core.io.busy
+  io.done := RegNext(core.io.completed, false.B)
+  io.error := RegNext(core.io.failed, false.B)
+}
+
+/** Events are sampled on the same clock edge as the final B or failure. */
+private[qos] class DmaEngineCore(ramBase: BigInt, ramBytes: BigInt) extends Module {
+  val io = IO(new Bundle {
+    val cmd = Flipped(Decoupled(new DmaDescriptor))
+    val axi = new Axi4IO
+    val stop = Input(Bool())
+    val repeatCopy = Input(Bool())
+    val busy = Output(Bool())
+    val completed = Output(Bool())
+    val failed = Output(Bool())
   })
 
   private object Phase extends ChiselEnum {
@@ -36,11 +58,24 @@ class DmaEngine(ramBase: BigInt, ramBytes: BigInt) extends Module {
   private val complete = WireDefault(false.B)
 
   io.busy := phase =/= Phase.idle
-  io.error := RegNext(fail || planner.io.rejected, false.B)
-  io.done := RegNext(complete, false.B)
-  planner.io.repeatCopy := false.B
-  // Keep clear independent of AR.ready and of the planner's own rejection.
-  planner.io.clear := fail
+  // Once ARVALID has been offered it may not be withdrawn, even on stop.
+  private val heldAr = RegNext(a.ar.valid && !a.ar.ready, false.B)
+  private val pendingStop = RegInit(false.B)
+  private val stopping = pendingStop || io.stop
+  private val cancel = io.stop && (phase === Phase.gap ||
+    (phase === Phase.issue && !heldAr))
+  private val release = a.b.fire && (stopping || (pair.last && !io.repeatCopy))
+  when(!io.busy || cancel || release || fail) {
+    pendingStop := false.B
+  }.elsewhen(io.stop) {
+    pendingStop := true.B
+  }
+  io.failed := fail || planner.io.rejected
+  io.completed := complete
+  // Speculatively rewind on final AR. Only the successful B can authorize
+  // another copy. This keeps repeat live and avoids a validation bubble.
+  planner.io.repeatCopy := true.B
+  planner.io.clear := fail || cancel || release
   planner.io.cmd.valid := io.cmd.valid && !io.busy
   planner.io.cmd.bits := io.cmd.bits
   io.cmd.ready := !io.busy && planner.io.cmd.ready
@@ -115,14 +150,16 @@ class DmaEngine(ramBase: BigInt, ramBytes: BigInt) extends Module {
       when(a.b.fire) {
         when(a.b.bits.resp =/= Axi4.Okay.U || a.b.bits.id.orR) {
           fail := true.B
-        }.elsewhen(pair.last) {
-          complete := true.B
-          phase := Phase.idle
-        }.elsewhen(gapCycles.orR) {
-          remaining := gapCycles
-          phase := Phase.gap
         }.otherwise {
-          phase := Phase.issue
+          complete := pair.last
+          when(release) {
+            phase := Phase.idle
+          }.elsewhen(gapCycles.orR) {
+            remaining := gapCycles
+            phase := Phase.gap
+          }.otherwise {
+            phase := Phase.issue
+          }
         }
       }
     }
@@ -131,6 +168,6 @@ class DmaEngine(ramBase: BigInt, ramBytes: BigInt) extends Module {
       when(remaining === 1.U) { phase := Phase.issue }
     }
   }
-  when(fail) { phase := Phase.idle }
+  when(fail || cancel) { phase := Phase.idle }
   Axi4Checker(a, dma = true)
 }
