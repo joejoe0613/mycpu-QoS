@@ -1,0 +1,2 @@
+workload,policy,region,start_cycle,end_cycle,start_instret,end_instret,mark_cycles,mark_instret,hpm_cycles,hpm_instret,hpm1,hpm2,hpm3,hpm4,hpm5,hpm6,hpm7,hpm8,run_cycles,run_instret,exit
+dhrystone,v1,1,22063,503764,11039,254115,481701,243076,481599,243041,0,43509,0,11500,87018,43509,96503,28,546127,273310,0

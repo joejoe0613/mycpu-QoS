@@ -7,7 +7,7 @@
 // with sim_config.h (the RAM base and size and the UART divider).
 //
 // Usage: Vsim +elf=<file> [+max-cycles=N] [+trace=<file.fst>] [+trace-start=N]
-//             [+stamp=<text>] [+retire-log=<file>] [+uart-log=<file>]
+//             [+mark-log=<file>] [+stamp=<text>] [+retire-log=<file>] [+uart-log=<file>]
 //             [+uart-stdin]
 //             [+uart-rx-gap=BITS] [+uart-no-flow-control] [+ram-fill=WORD]
 //             [+vga-dump=N:<file.ppm>]... [+vga-exit-after-dump] [+vga-window]
@@ -47,6 +47,10 @@
 // two frames from the TX FIFO, at most until the TX FIFO (8 bytes) and the
 // transmitter could have drained, so that bytes sent just before EXIT still
 // reach stdout. Events of those cycles other than UART output are ignored.
+//
+// +mark-log=<file> writes just the same mark and end lines, independently of
+// +retire-log. Each timestamp includes the sampled cycle. MARK is a pulse,
+// so the caller must emit alternating start and stop writes.
 //
 // +retire-log=<file> writes the retire log (version 2), which
 // mycpu.common.RetireLog reads back. It has four kinds of lines; numbers are
@@ -242,6 +246,7 @@ struct Options {
     std::string trace;
     uint64_t trace_start = 0;
     std::string stamp;
+    std::string mark_log;
     std::string retire_log;
     std::string uart_log;
     bool uart_stdin = false;
@@ -328,6 +333,8 @@ bool parse_options(int argc, char **argv, Options *opt)
         } else if ((v = value_of(arg, "+retire-log")) != nullptr &&
                    *v != '\0') {
             opt->retire_log = v;
+        } else if ((v = value_of(arg, "+mark-log")) != nullptr && *v != '\0') {
+            opt->mark_log = v;
         } else if ((v = value_of(arg, "+uart-log")) != nullptr && *v != '\0') {
             opt->uart_log = v;
         } else if (std::strcmp(arg, "+uart-stdin") == 0) {
@@ -376,6 +383,13 @@ bool parse_options(int argc, char **argv, Options *opt)
             std::fprintf(stderr, "sim: bad argument '%s'\n", arg);
             return false;
         }
+    }
+    if (!opt->mark_log.empty() &&
+        (opt->mark_log == opt->retire_log || opt->mark_log == opt->uart_log ||
+         opt->mark_log == opt->trace || opt->mark_log == opt->elf ||
+         opt->mark_log == opt->obs_trace)) {
+        std::fprintf(stderr, "sim: +mark-log needs a separate file\n");
+        return false;
     }
     if (opt->elf.empty()) {
         std::fprintf(stderr, "sim: missing +elf=<file>\n");
@@ -557,6 +571,7 @@ private:
     VerilatedContext *context_;
     std::unique_ptr<Vsim> top_;
     std::unique_ptr<VerilatedFstC> trace_;
+    FILE *marks_ = nullptr;
     FILE *log_ = nullptr;
     FILE *uart_log_ = nullptr;
     // cycles without a record since the last line of the retire log
@@ -590,6 +605,11 @@ private:
 
 bool Harness::open_outputs()
 {
+    if (!opt_.mark_log.empty()) {
+        marks_ = open_output(opt_.mark_log);
+        if (!marks_)
+            return false;
+    }
     if (!opt_.retire_log.empty()) {
         log_ = open_output(opt_.retire_log);
         if (!log_)
@@ -655,6 +675,7 @@ bool Harness::close_outputs()
 {
     bool written = true;
     const std::pair<FILE **, const std::string *> outputs[] = {
+        {&marks_, &opt_.mark_log},
         {&log_, &opt_.retire_log}, {&uart_log_, &opt_.uart_log}};
     for (const auto &output : outputs) {
         FILE *&file = *output.first;
@@ -804,6 +825,9 @@ void Harness::log_end(const std::string &how)
     log_idle();
     if (log_)
         std::fprintf(log_, "end cycles=%" PRIu64 " instret=%" PRIu64 " %s\n",
+                     cycle_, instret_, how.c_str());
+    if (marks_)
+        std::fprintf(marks_, "end cycles=%" PRIu64 " instret=%" PRIu64 " %s\n",
                      cycle_, instret_, how.c_str());
     obs_.end(cycle_, instret_, how);
 }
@@ -1101,6 +1125,9 @@ int Harness::run()
             return kExitAssert;
         retire();
         obs_.sample(*top_, cycle_);
+        if (top_->io_mark && marks_)
+            std::fprintf(marks_, "mark cycle=%" PRIu64 " instret=%" PRIu64 "\n",
+                         cycle_ + 1, instret_);
         if (top_->io_mark && log_) {
             log_idle();
             std::fprintf(log_, "mark cycle=%" PRIu64 " instret=%" PRIu64 "\n",
