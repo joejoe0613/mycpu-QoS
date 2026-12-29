@@ -1,0 +1,23 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project ca2026-mycpu-qos-build from plugins.sbt...
+[info] loading project definition from /home/bb613/projects/ca2026-mycpu-qos/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to ca2026-mycpu (in build file:/home/bb613/projects/ca2026-mycpu-qos/)
+[info] compiling 1 Scala source to /home/bb613/projects/ca2026-mycpu-qos/5-soc/target/scala-2.13/classes ...
+[info] done compiling
+[info] compiling 1 Scala source to /home/bb613/projects/ca2026-mycpu-qos/5-soc/target/scala-2.13/test-classes ...
+[info] done compiling
+[info] QosRegsSpec:
+[info] QosRegs
+[info] - should match the runtime C header
+[info] - should decode addresses byte lanes and independent AXI channels
+[info] - should copy through MMIO and clear the completion interrupt
+[info] - should report invalid and busy starts and stop repeat safely
+[info] - should apply shadow settings at a strictly future period boundary
+[info] - should cancel pending updates on invalid windows and widened guard sums
+[info] Run completed in 36 seconds, 916 milliseconds.
+[info] Total number of tests run: 6
+[info] Suites: completed 1, aborted 0
+[info] Tests: succeeded 6, failed 0, canceled 0, ignored 0, pending 0
+[info] All tests passed.
+[success] Total time: 46 s, completed 2026年12月29日 下午3:39:48
