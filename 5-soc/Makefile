@@ -83,9 +83,34 @@ $(error RAM_WAIT must be <n> or rand<max>:<seed> with max 1, 3, 7 or 15, not '$(
 endif
 
 TASK_NUM          := 5
+# The default keeps the original T5 model path. Separate every QoS build.
+QOS          ?= base
+TXN_OVERHEAD ?= 0
+QOS_LOG      ?= 0
+ifneq ($(filter base v0 v1,$(QOS))$(words $(QOS)),$(QOS)1)
+$(error QOS must be base, v0 or v1)
+endif
+ifneq ($(filter 0 1,$(QOS_LOG))$(words $(QOS_LOG)),$(QOS_LOG)1)
+$(error QOS_LOG must be 0 or 1)
+endif
+ifneq ($(filter 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,$(TXN_OVERHEAD))$(words $(TXN_OVERHEAD)),$(TXN_OVERHEAD)1)
+$(error TXN_OVERHEAD must be 0..15)
+endif
+ifeq ($(QOS),base)
+QOS_TAG :=
+ifneq ($(TXN_OVERHEAD)$(QOS_LOG),00)
+$(error base requires TXN_OVERHEAD=0 QOS_LOG=0)
+endif
+else
+ifneq ($(filter rand%,$(RAM_WAIT)),)
+$(error QOS=$(QOS) requires a fixed RAM_WAIT)
+endif
+QOS_TAG := -$(QOS)-h$(TXN_OVERHEAD)-log$(QOS_LOG)
+endif
 TASK_PROJECT      := soc
 TASK_PACKAGE      := mycpu.soc
-TASK_SOURCE_DIRS  := $(CURDIR)/src/main/scala/mycpu/soc \
+TASK_SOURCE_DIRS  := $(CURDIR)/src/main/scala/mycpu/soc/qos \
+                     $(CURDIR)/src/main/scala/mycpu/soc \
                      $(abspath ../4-pipeline/src/main/scala/mycpu/pipeline) \
                      $(abspath ../3-csr-trap/src/main/scala/mycpu/csrtrap) \
                      $(abspath ../2-rv32im/src/main/scala/mycpu/rv32im) \
@@ -96,6 +121,8 @@ TASK_VARIANT      := $(VARIANT)$(if $(filter-out 34,$(DIV_LATENCY)),+div$(DIV_LA
 TASK_MODEL_SUFFIX := -$(call variant_name,$(VARIANT))$(if $(filter-out 34,$(DIV_LATENCY)),-div$(DIV_LATENCY))$(if \
                      $(filter 0,$(SYNC_READ)),-async)$(if $(filter-out 0,$(RAM_WAIT)),-w$(subst :,s,$(RAM_WAIT)))$(if \
                      $(filter-out 1,$(TICK_DIVISOR)),-tick$(TICK_DIVISOR))
+TASK_MODEL_SUFFIX := $(TASK_MODEL_SUFFIX)$(QOS_TAG)
+TASK_VARIANT := $(TASK_VARIANT)$(QOS_TAG)
 TASK_MODELS       := $(foreach v,$(VARIANTS),t5-$(call variant_name,$(v)))
 TASK_ELF          := fibonacci
 
@@ -114,7 +141,8 @@ endif
 override BUILD := $(abspath $(if $(filter /%,$(BUILD)),,$(ROOT)/)$(BUILD))
 BOOT_BIN := $(BUILD)/sw/boot/boot.bin
 TASK_EMIT_PARAMS := variant=$(VARIANT) divLatency=$(DIV_LATENCY) tickDivisor=$(TICK_DIVISOR) \
-                    syncRead=$(SYNC_READ) ramWait=$(RAM_WAIT) bootRom=$(BOOT_BIN)
+                    syncRead=$(SYNC_READ) ramWait=$(RAM_WAIT) bootRom=$(BOOT_BIN) \
+                    qos=$(QOS) txnOverhead=$(TXN_OVERHEAD) qosLog=$(QOS_LOG)
 # T3's checker and golden model (the ISA is T3's) with the boot ROM, the VGA and this system's tick divisor
 TASK_COSIM_CHECK  = soc/Test/runMain mycpu.soc.RetireLogCheck --tick=$(TICK_DIVISOR) --boot=$(BOOT_BIN) \
                     $(if $(RAM_BYTES),--ram=$(RAM_BYTES))

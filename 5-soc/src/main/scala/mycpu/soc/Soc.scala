@@ -11,6 +11,7 @@ import mycpu.common.{MemMap, ObsBus, ObsGroups, SimCtrl, SimTop, TopGen, Uart}
 import mycpu.csrtrap.Clint
 import mycpu.pipeline.{CPU, PipeProbes, PipelineConfig, Variant}
 import mycpu.singlecycle.Probes
+import mycpu.soc.qos.{Axi4LiteToAxi4, QosMap, QosPort, QosRam, QosRegs}
 
 /** The elaboration parameters of the SoC ([[Soc]]).
   *
@@ -52,8 +53,15 @@ case class SocConfig(
     ramSeed: Int = 1,
     pixelShift: Int = 0,
     mutant: Option[String] = None,
-    obs: Boolean = true
+    obs: Boolean = true,
+    qos: String = "base",
+    txnOverhead: Int = 0,
+    qosLog: Boolean = false
 ) {
+  require(Set("base", "v0", "v1").contains(qos), s"unknown QoS policy $qos")
+  require(txnOverhead >= 0 && txnOverhead <= 15, "txnOverhead must be 0..15")
+  require(qos == "base" || ramWait.isInstanceOf[WaitStates.Fixed], "QoS requires a fixed RAM wait")
+  require(qos != "base" || (txnOverhead == 0 && !qosLog), "base has no QoS overhead or grant log")
   require(ramSeed > 0 && ramSeed < (1 << 16), s"RAM seed $ramSeed: 1 to 65535")
 
   /** This configuration with the known bug `name`, if one is given (VER-04): of the masters
@@ -120,7 +128,7 @@ class Soc(val config: SocConfig) extends SimTop {
   val uartDivider: Int       = config.uartDivider
   override val ramBytes: Int = config.ramBytes
   private val ramWords       = config.ramBytes / 4
-  val regions: Seq[Region]   = Soc.regions(config.ramBytes)
+  val regions: Seq[Region]   = Soc.regions(config.ramBytes, config.qos)
 
   val cpu          = Module(new CPU(MemMap.bootRomBase, config.core))
   val masterMutant = config.mutantOf(Axi4LiteMaster.mutants)
@@ -166,15 +174,44 @@ class Soc(val config: SocConfig) extends SimTop {
   phone.io.event.bits  := io.phoneEvent.get.bits
   io.phoneReady.get    := phone.io.event.ready
 
-  val ram = Module(new Axi4LiteRam(ramWords, config.syncRead, config.ramWait, config.mutantOf(Axi4LiteRam.mutants)))
-  ram.io.i <> slave(Soc.Ram, Axi4LiteXbar.I)
-  ram.io.d <> slave(Soc.Ram, Axi4LiteXbar.D)
-  ram.io.load := io.load
-  ram.io.seed.foreach(_ := config.ramSeed.U)
+  // The instruction port never competes for the shared AXI4 data channel.
+  private val externalIrq = simctrl.io.meip || uart.io.irq || phone.io.irq
+  if (config.qos == "base") {
+    val ram = Module(new Axi4LiteRam(ramWords, config.syncRead, config.ramWait, config.mutantOf(Axi4LiteRam.mutants)))
+    ram.io.i <> slave(Soc.Ram, Axi4LiteXbar.I)
+    ram.io.d <> slave(Soc.Ram, Axi4LiteXbar.D)
+    ram.io.load := io.load
+    ram.io.seed.foreach(_ := config.ramSeed.U)
+    cpu.io.irq.meip := externalIrq
+  } else {
+    val waits = config.ramWait match {
+      case WaitStates.Fixed(n) => n
+      case _ => throw new IllegalArgumentException("QoS requires fixed waits")
+    }
+    val ram = Module(new QosRam(ramWords, config.syncRead, config.txnOverhead, waits))
+    val adapter = Module(new Axi4LiteToAxi4)
+    val port = Module(new QosPort(config.qos))
+    val regs = Module(new QosRegs(MemMap.ramBase, config.ramBytes, config.txnOverhead, waits))
+    ram.io.i <> slave(Soc.Ram, Axi4LiteXbar.I)
+    ram.io.load := io.load
+    adapter.io.lite <> slave(Soc.Ram, Axi4LiteXbar.D)
+    port.io.cpu <> adapter.io.axi
+    port.io.dma <> regs.io.dma
+    ram.io.d <> port.io.mem
+    regs.io.bus <> slave(Soc.Qos)
+    regs.io.mtime := clint.io.time
+    port.io.inWindow := regs.io.inWindow
+    cpu.io.irq.meip := externalIrq || regs.io.irq
+    if (config.qosLog) {
+      when(port.io.cpuStart || port.io.dmaStart) {
+        printf(p"QOS time=${clint.io.time} cpu=${port.io.cpuStart} dma=${port.io.dmaStart} " +
+          p"window=${regs.io.inWindow} forced=${port.io.forced}\n")
+      }
+    }
+  }
 
   cpu.io.irq.msip := clint.io.msip
   cpu.io.irq.mtip := clint.io.mtip
-  cpu.io.irq.meip := simctrl.io.meip || uart.io.irq || phone.io.irq
   cpu.io.irq.time := clint.io.time
 
   uart.io.rxd    := io.uartRxd
@@ -213,6 +250,7 @@ object Soc {
   val Vga     = 4
   val Phone   = 5
   val Ram     = 6
+  val Qos     = 7
 
   /** The `bus` probe group: the five channels of `axi`, the data master's interface, as they are. */
   def busProbe(axi: Axi4LiteIO): ObsBus = {
@@ -238,7 +276,9 @@ object Soc {
   }
 
   /** The region table of D12 for a RAM of `ramBytes`, in the order of the indices. */
-  def regions(ramBytes: Int): Seq[Region] = Seq(
+  def regions(ramBytes: Int): Seq[Region] = regions(ramBytes, "base")
+
+  def regions(ramBytes: Int, policy: String): Seq[Region] = Seq(
     Region(MemMap.bootRomBase, MemMap.bootRomSize),
     Region(MemMap.clintBase, MemMap.clintSize),
     Region(MemMap.uartBase, MemMap.uartSize),
@@ -246,7 +286,7 @@ object Soc {
     Region(MemMap.vgaBase, MemMap.vgaSize),
     Region(MemMap.phoneBase, MemMap.phoneSize),
     Region(MemMap.ramBase, ramBytes.toLong, perMaster = true)
-  )
+  ) ++ Option.when(policy != "base")(Region(QosMap.Base, 0x1000L))
 
   /** Where `make -C software boot` puts the boot ROM image: `<build>/sw/boot/boot.bin`, with the
     * build directory of `-Dmycpu.build` (the task Makefiles give it), else `build` in the
@@ -303,6 +343,7 @@ object Emit {
     "ramWait",
     "vgaShift",
     "mutant",
+    "qos", "txnOverhead", "qosLog",
     "obs"
   )
 
@@ -357,6 +398,13 @@ object Emit {
           case "1" | "true"  => true
           case v             => throw new IllegalArgumentException(s"syncRead=$v: 0 or 1")
         },
+        qos = params.getOrElse("qos", base.qos),
+        txnOverhead = int("txnOverhead", 0),
+        qosLog = params.getOrElse("qosLog", "0") match {
+          case "0" => false
+          case "1" => true
+          case other => throw new IllegalArgumentException(s"qosLog=$other: 0 or 1")
+        },
         ramWait = waits,
         ramSeed = seed,
         pixelShift = int("vgaShift", base.pixelShift),
@@ -373,7 +421,8 @@ object Emit {
     System.err.println(
       "usage: Emit <output dir> [bootRom=<file>] [uartDivider=<n>] [ramBytes=<n>] " +
         "[variant=<Stall|Forward|EarlyBranch>] [divLatency=<34|66>] [fetchDepth=<n>] [tickDivisor=<n>] " +
-        "[syncRead=<0|1>] [ramWait=<n|rand<max>:<seed>>] [vgaShift=<n>] [mutant=<name>] [obs=<0|1>]"
+        "[syncRead=<0|1>] [ramWait=<n|rand<max>:<seed>>] [vgaShift=<n>] [mutant=<name>] [obs=<0|1>] " +
+        "[qos=<base|v0|v1>] [txnOverhead=<0..15>] [qosLog=<0|1>]"
     )
     sys.exit(2)
   }

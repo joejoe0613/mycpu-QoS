@@ -1,0 +1,36 @@
+[info] welcome to sbt 1.13.1 (Ubuntu Java 17.0.21.0.3)
+[info] loading settings for project ca2026-mycpu-qos-build from plugins.sbt...
+[info] loading project definition from /home/bb613/projects/ca2026-mycpu-qos/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to ca2026-mycpu (in build file:/home/bb613/projects/ca2026-mycpu-qos/)
+[info] compiling 1 Scala source to /home/bb613/projects/ca2026-mycpu-qos/5-soc/target/scala-2.13/classes ...
+[info] done compiling
+[info] compiling 5 Scala sources to /home/bb613/projects/ca2026-mycpu-qos/5-soc/target/scala-2.13/test-classes ...
+[info] done compiling
+[info] QosSocSpec:
+[info] QoS SoC
+[info] - should preserve region indices and reject unsupported combinations
+[info] - should execute RAM code after data port writes in base
+[info]   + base cycles=34 exit=42 readback=true fetched=true meip=false clear=false 
+QOS time=                  10 cpu=1 dma=0 window=0 forced=0
+QOS time=                  14 cpu=1 dma=0 window=0 forced=0
+QOS time=                  18 cpu=1 dma=0 window=0 forced=0
+QOS time=                  36 cpu=0 dma=1 window=0 forced=0
+QOS time=                  40 cpu=0 dma=1 window=0 forced=0
+QOS time=                  66 cpu=1 dma=0 window=0 forced=0
+[info] - should execute RAM code after data port writes in v0
+[info]   + v0 cycles=79 exit=42 readback=true fetched=true meip=true clear=true 
+QOS time=                  10 cpu=1 dma=0 window=0 forced=0
+QOS time=                  16 cpu=1 dma=0 window=0 forced=0
+QOS time=                  22 cpu=1 dma=0 window=0 forced=0
+QOS time=                  42 cpu=0 dma=1 window=0 forced=0
+QOS time=                  48 cpu=0 dma=1 window=0 forced=0
+QOS time=                  72 cpu=1 dma=0 window=0 forced=0
+[info] - should execute RAM code after data port writes in v1
+[info]   + v1 cycles=87 exit=42 readback=true fetched=true meip=true clear=true 
+[info] Run completed in 39 seconds, 346 milliseconds.
+[info] Total number of tests run: 4
+[info] Suites: completed 1, aborted 0
+[info] Tests: succeeded 4, failed 0, canceled 0, ignored 0, pending 0
+[info] All tests passed.
+[success] Total time: 52 s, completed 2026年12月29日 下午4:19:27
