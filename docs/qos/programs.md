@@ -8,14 +8,13 @@ software build and preserves the existing B0 program lists.
 | Program | Runner | make cosim-programs | Reason |
 | --- | --- | --- | --- |
 | qos-directed | bash tools/qos/run_directed.sh | No | The T5 golden model lacks the DMA registers and autonomous RAM writes. |
-| qos-periodic | bash tools/qos/run_periodic.sh | No | The standard replay list does not exercise this timed workload. The runner validates absolute releases, timer samples, results and MARK intervals. The streaming version will require DMA-aware memory replay. |
+| qos-periodic | bash tools/qos/run_periodic.sh or bash tools/qos/run_contention.sh | No | The standard replay list does not exercise this timed workload. The runner validates absolute releases, timer samples, results and MARK intervals. The streaming version writes RAM autonomously outside the CPU retirement stream. |
 | qos-gemm (planned) | Pending | No | DMA tile transfers need an independent host oracle. |
 
 ## Periodic idle baseline
 
 This stage measures H=0, w=0, tick divisor 1, WFI, DMA idle on V0 and V1.
-It is a functional calibration run. The primary experiment uses H=2 and
-streaming DMA. Run the script at repository root and inspect build/qos/periodic.
+It is a functional calibration run. The contention matrix below includes H=2 and streaming DMA. Run the script at repository root and inspect build/qos/periodic.
 Keep each model's .stdout, .stderr, .marks, .jobs.csv and .summary.csv.
 The CSV has 200 data rows plus a header. To retain a successful run, copy
 its files to results/qos/logs using unique point names before another run.
@@ -33,7 +32,62 @@ For this idle run D is floor(1.5 times the longest measured begin-to-finish
 interval). The host verifies it and recomputes each deadline from the
 scheduled release. A finish exactly on the deadline passes. A missing finish
 at cutoff counts as a miss and has a blank finish field. Its slack at cutoff
-is an upper bound. Reuse a separately calibrated idle D when adding DMA.
+is an upper bound. The contention runner measures a fresh idle D before enabling DMA.
 The summary delta is the observed MARK cycle difference minus 819200.
 This stage uses the simulator mark log. Per-access profiling, QoS hardware
 counter snapshots and the final grid calibration are separate deliverables.
+
+## Periodic contention experiment
+
+Run `bash tools/qos/run_contention.sh` from the repository root. Output goes
+to `build/qos/contention/`. The default idle runner still works. The new
+runner builds separate ELFs for each setting so a previous object cannot
+supply a stale deadline. It uses Forward, rv32im_zicsr, synchronous RAM,
+w=0, tick divisor 1, logging off and H in {0, 2} for both V0 and V1.
+The 12 runs are a preliminary experiment with one launch phase per stream.
+
+| Mode | DMA | CPU when no job is pending |
+| --- | --- | --- |
+| idle-wfi | Off | WFI |
+| stream-wfi | Repeated 64 KiB copy | WFI |
+| stream-loop | Same stream | Cyclic increments over a volatile 16 KiB array |
+
+Use idle-wfi versus stream-wfi to isolate DMA interference. Compare
+stream-wfi with stream-loop to see the added effect of the CPU background.
+The loop counter includes warmup. Every array element is checked after the run.
+
+The firmware measures the longest idle job duration for each policy and H,
+then the runner passes that duration to both loaded programs. The parser
+checks the idle record against the reported deadline. The matrix requires
+matching V0/V1 idle durations and deadlines within each H. Never tune D
+using loaded data. Work remains scheduled at absolute timer ticks.
+
+The DMA transfers one row of 16384 words with zero gap, IRQ disabled and
+repeat enabled. Window settings are applied before setup ends (start 0,
+length 2048, period 4096, LAT_MAX 6, guard 0, no quotas). Software waits for
+E-P before issuing START. The sample offset is the software timestamp just
+before the store relative to E-P. The actual accepted DMA address edge
+requires later RTL instrumentation. Both policies use whole bursts.
+
+At MARK 2 the handler samples BUSY and sticky DONE, then requests STOP.
+After drain, firmware checks status, all source and destination words and
+16 guard words at each end of both arrays. Verified bytes are the size of
+the checked buffer. Repeating identical data cannot count completed copies.
+The checker intentionally keeps real deadline misses in a successful run.
+A data error, unexpected status, bad timing record or timeout fails the test.
+
+The comparison CSV includes response from scheduled release to finish,
+in cycles. P99 uses the nearest rank over completed jobs. Duration measures
+begin to finish. The miss denominator is always 200. These are job metrics,
+separate from the per-access latency and throughput required for the sweep.
+Do not infer DMA throughput or first-burst alignment from these logs.
+
+To recheck saved raw files in one directory, use
+`python3 -B scripts/qos/check_contention.py <directory>`. The command
+regenerates derived CSV files. Keep filenames and the raw .stdout and
+.marks pairs together. The regression tests in scripts/qos/test_periodic.py
+use the current build directory and mutate temporary copies only.
+
+The runner also writes comparison.svg from the validated summaries. Each
+bar is the job response P99 in cycles, with the corresponding D in orange.
+A PASS indicates a valid experiment even when the miss count is nonzero.

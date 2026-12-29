@@ -1,4 +1,4 @@
-"""Validate the DMA-idle periodic trace and export one row per release."""
+"""Validate idle or DMA-loaded periodic traces and export one row per release."""
 import argparse
 import csv
 from pathlib import Path
@@ -21,7 +21,7 @@ def write(path, rows):
         writer.writerows(rows)
 
 
-def parse(stem, policy):
+def parse(stem, policy, h=0, bg="wfi", calibration=None):
     def file(ext):
         return Path(str(stem) + ext)
     lines = file(".stdout").read_text().splitlines()
@@ -29,11 +29,30 @@ def parse(stem, policy):
     if [s for s in lines if not s.startswith("perf:")] != expected.read_text().splitlines():
         raise ValueError("expected.txt mismatch")
     perf = [s for s in lines if s.startswith("perf:")]
+    steps = launch = verified = 0
+    if calibration is not None:
+        if not perf:
+            raise ValueError("missing DMA report")
+        verified, loop, steps, launch = match(
+            r"perf: verified_bytes=(\d+) loop=(\d+) steps=(\d+) launch_sample=(\d+)", perf.pop(0))
+        if verified != 65536 or loop != int(bg == "loop") or bool(steps) != bool(loop):
+            raise ValueError("DMA validation or background mismatch")
+    elif bg != "wfi":
+        raise ValueError("loop requires DMA calibration")
     if len(perf) != N + 2:
         raise ValueError("expected setup, 200 job records and totals")
     setup, epoch, idle, d = match(r"perf: setup=(\d+) epoch=(\d+) idle=(\d+) D=(\d+)", perf[0])
     if epoch != (setup + 3*P - 1)//P*P or d != 3*idle//2 or not idle:
         raise ValueError("epoch or idle deadline mismatch")
+    if calibration is not None:
+        with calibration.open() as f:
+            ref, = csv.DictReader(f)
+        if any(ref.get(k) != str(v) for k, v in dict(
+                policy=policy, dma="idle", H=h, w=0, bg="wfi", periods=N, P=P,
+                idle_max=idle, D=d, exit=0).items()):
+            raise ValueError("incorrect idle baseline")
+        if not epoch-P <= launch < epoch:
+            raise ValueError("DMA launch sample outside warmup period")
     end = epoch + N*P
     rows = []
     last = 0
@@ -50,12 +69,14 @@ def parse(stem, policy):
         slack = release + d - (finish or end)
         rows.append(dict(job=k, release=release, isr_sample=isr, begin=begin or "",
                          finish=finish or "", deadline=release+d, slack=slack,
-                         miss=int(not finish or slack < 0)))
+                         miss=int(not finish or slack < 0),
+                         response=finish-release if finish else "",
+                         duration=finish-begin if finish else ""))
     measured = max((r["finish"]-r["begin"] for r in rows if r["finish"]), default=0)
     misses = sum(r["miss"] for r in rows)
     worst = min(r["slack"] for r in rows)
     totals = match(r"perf: periods=(\d+) misses=(\d+) worst_slack=(-?\d+)", perf[-1])
-    if totals != (N, misses, worst) or measured != idle:
+    if totals != (N, misses, worst) or (calibration is None and measured != idle):
         raise ValueError("firmware and host disagree on timing")
     a, b, final = file(".marks").read_text().splitlines()
     start, i = match(r"mark cycle=(\d+) instret=(\d+)", a)
@@ -64,20 +85,31 @@ def parse(stem, policy):
     if not (0 < start < stop < cycles and 0 <= i < j <= inst and j-i <= stop-start):
         raise ValueError("invalid MARK counters")
     c = stop-start
+    responses = sorted(r["response"] for r in rows if r["finish"])
+    completed = len(responses)
+    # Nearest-rank P99 among finished jobs. Missing jobs always count as misses.
+    p99 = responses[(99*completed-1)//100] if completed else ""
+    maximum = responses[-1] if completed else ""
+    dma = "stream" if calibration else "idle"
     write(file(".jobs.csv"), rows)
-    write(file(".summary.csv"), [dict(policy=policy, dma="idle", H=0, w=0, bg="wfi",
+    write(file(".summary.csv"), [dict(policy=policy, dma=dma, H=h, w=0, bg=bg,
           periods=N, P=P, C=c, delta=c-N*P, idle_max=idle, D=d, misses=misses,
-          worst_slack=worst, exit=0)])
-    print(f"PASS {policy} idle jobs={N} C={c} delta={c-N*P} idle_max={idle} "
-          f"D={d} misses={misses} worst_slack={worst}")
+          worst_slack=worst, exit=0, completed=completed, response_p99=p99,
+          response_max=maximum, bg_steps=steps, verified_bytes=verified,
+          launch_sample_offset=launch-(epoch-P) if calibration else "")])
+    print(f"PASS {policy} H={h} {dma}/{bg} jobs={N} C={c} delta={c-N*P} idle_max={idle} "
+          f"D={d} misses={misses} worst_slack={worst} response_p99={p99} max={maximum}")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("stem", type=Path)
     p.add_argument("--policy", required=True, choices=("v0", "v1"))
+    p.add_argument("--h", type=int, choices=(0, 2), default=0)
+    p.add_argument("--bg", choices=("wfi", "loop"), default="wfi")
+    p.add_argument("--calibration", type=Path, help="idle summary for the same model")
     args = p.parse_args()
     try:
-        parse(args.stem, args.policy)
+        parse(args.stem, args.policy, args.h, args.bg, args.calibration)
     except (OSError, ValueError) as e:
         p.exit(1, f"FAIL {e}\n")
