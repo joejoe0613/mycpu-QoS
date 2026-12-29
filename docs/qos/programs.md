@@ -91,3 +91,37 @@ use the current build directory and mutate temporary copies only.
 The runner also writes comparison.svg from the validated summaries. Each
 bar is the job response P99 in cycles, with the corresponding D in orange.
 A PASS indicates a valid experiment even when the miss count is nonzero.
+
+## 3G-3C-1 | CPU data access latency
+
+After a successful local contention matrix, run
+`bash tools/qos/run_access.sh` for V0 H=0 idle-wfi and stream-wfi.
+Use `bash tools/qos/run_access.sh all` for the 12 points. Keep the local
+3G-3B build tree, including the ELFs. Each replay must reproduce its
+original stdout and MARK file byte for byte. The runner uses the existing
+T5 bus probe and deletes its temporary binary observation after decoding
+each case. Allow about 1 GiB of temporary space plus room for CSV output.
+Run the decoder tests alone with `python3 -B scripts/qos/test_access.py`.
+
+In build/qos/access, each .access.csv records CPU data RAM requests.
+Instruction fetches and DMA do not pass through this probe. The decoder
+pairs MMIO as well but excludes it from the CSV. Edges use one-based MARK
+cycles, one greater than the observation index. At each marker the current
+MemPortSlave accepts AW/W one cycle before the device pulse and returns B
+one cycle after it. Both marker writes are checked. The T5 master launches
+AW and W together and keeps RREADY and BREADY high. Either write channel
+can stall independently. Retire the old response before a same-edge launch.
+
+- issue is first ARVALID or AWVALID. accepted is AR handshake for reads
+  or the later of AW and W handshakes for writes. response is R or B fire.
+- wait = accepted - issue, service = response - accepted and
+  latency = response - issue, in cycles. These are data-port observations.
+  Arbitration delay may also occur after acceptance by the adapter.
+- gap = issue - previous RAM response, blank on the first RAM row.
+  Zero means same-edge handoff. Intervening MMIO and idle time count.
+- A job ID identifies only table reads and result stores. The ELF symbol
+  ranges must account for 64 distinct input words and 16 distinct output
+  words per job for all 200 jobs. Other RAM traffic, including stack and
+  background accesses, has a blank job ID. Each .latency.csv reports
+  nearest-rank P50 and P99 per kind and direction. The all rows include
+  other RAM traffic. Compare like populations across cases.
