@@ -125,3 +125,31 @@ can stall independently. Retire the old response before a same-edge launch.
   background accesses, has a blank job ID. Each .latency.csv reports
   nearest-rank P50 and P99 per kind and direction. The all rows include
   other RAM traffic. Compare like populations across cases.
+
+## 3G-3C-2 | Shared-port hardware counters
+
+Run `bash tools/qos/run_counters.sh` after the contention run. This runs
+QosCountersSpec and replays the H=0 idle-wfi and stream-wfi ELFs for
+V0 and V1. The optional argument `all` selects all 12 points. Keep the
+3G-3B build tree. The checker requires byte-identical MARK and firmware
+logs after removing one QOS_COUNTS line. It writes counters.csv under
+build/qos/counters. All times are cycles. QOS_LOG=2 selects a separate
+counter model. Modes 0 and 1 retain disabled and grant logging respectively.
+No firmware or MMIO changes are needed.
+
+The 64-bit counters measure (opening MARK, closing MARK], including events
+from bursts crossing the boundaries. The CPU tap is at the RAM data port,
+excluding instruction fetch and MMIO. The DMA tap is on the QosPort input.
+
+- cpu_starts and dma_starts count first accepted channels, once per
+  transaction. forced counts accepted forced DMA grants in V1.
+- cpu_wait counts request cycles with any stalled AR/AW/W, once per edge.
+  dma_wait counts pending DMA cycles before the first handshake, excluding
+  W continuation stalls. Both may include downstream backpressure.
+- r_beats and w_beats count DMA data handshakes, b counts DMA write
+  responses. read_bytes assumes 32-bit DMA transfers. w_bytes sums accepted
+  WSTRB bits. A B response can fall outside the measured interval.
+- write_B_per_cycle = w_bytes / cycles. traffic_B_per_cycle includes both
+  read and write bytes. Neither metric certifies completed copies. Use
+  firmware verification for data integrity. Do not assume equal read and
+  write counts across MARK boundaries.

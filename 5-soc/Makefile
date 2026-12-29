@@ -90,8 +90,8 @@ QOS_LOG      ?= 0
 ifneq ($(filter base v0 v1,$(QOS))$(words $(QOS)),$(QOS)1)
 $(error QOS must be base, v0 or v1)
 endif
-ifneq ($(filter 0 1,$(QOS_LOG))$(words $(QOS_LOG)),$(QOS_LOG)1)
-$(error QOS_LOG must be 0 or 1)
+ifneq ($(filter 0 1 2,$(QOS_LOG))$(words $(QOS_LOG)),$(QOS_LOG)1)
+$(error QOS_LOG must be 0 (off), 1 (grants) or 2 (MARK counters))
 endif
 ifneq ($(filter 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,$(TXN_OVERHEAD))$(words $(TXN_OVERHEAD)),$(TXN_OVERHEAD)1)
 $(error TXN_OVERHEAD must be 0..15)

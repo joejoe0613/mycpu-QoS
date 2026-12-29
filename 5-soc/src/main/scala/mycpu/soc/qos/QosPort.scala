@@ -20,6 +20,7 @@ class QosPort(policy: String, cpuRunMax: Int = 8) extends Module {
     // Start pulses refer to the first accepted channel of a transaction.
     val cpuStart = Output(Bool())
     val dmaStart = Output(Bool())
+    val dmaWait = Output(Bool())
     val forced = Output(Bool())
     val cpuRun = Output(UInt(log2Ceil(cpuRunMax + 1).W))
   })
@@ -90,6 +91,8 @@ class QosPort(policy: String, cpuRunMax: Int = 8) extends Module {
   private val pendingForce = RegInit(false.B)
   io.cpuStart := first && !useDma
   io.dmaStart := first && useDma
+  // Exclude continuation W beats of an already granted DMA transaction.
+  io.dmaWait := dmaReq && (free || !ownerDma || !started) && !io.dmaStart
   io.forced := io.dmaStart && Mux(free, forceNow, pendingForce)
   when(free) {
     busy := active

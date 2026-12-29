@@ -11,7 +11,7 @@ import mycpu.common.{MemMap, ObsBus, ObsGroups, SimCtrl, SimTop, TopGen, Uart}
 import mycpu.csrtrap.Clint
 import mycpu.pipeline.{CPU, PipeProbes, PipelineConfig, Variant}
 import mycpu.singlecycle.Probes
-import mycpu.soc.qos.{Axi4LiteToAxi4, QosMap, QosPort, QosRam, QosRegs}
+import mycpu.soc.qos.{Axi4LiteToAxi4, QosCounters, QosMap, QosPort, QosRam, QosRegs}
 
 /** The elaboration parameters of the SoC ([[Soc]]).
   *
@@ -56,12 +56,13 @@ case class SocConfig(
     obs: Boolean = true,
     qos: String = "base",
     txnOverhead: Int = 0,
-    qosLog: Boolean = false
+    qosLog: Boolean = false,
+    qosCounters: Boolean = false
 ) {
   require(Set("base", "v0", "v1").contains(qos), s"unknown QoS policy $qos")
   require(txnOverhead >= 0 && txnOverhead <= 15, "txnOverhead must be 0..15")
   require(qos == "base" || ramWait.isInstanceOf[WaitStates.Fixed], "QoS requires a fixed RAM wait")
-  require(qos != "base" || (txnOverhead == 0 && !qosLog), "base has no QoS overhead or grant log")
+  require(qos != "base" || (txnOverhead == 0 && !qosLog && !qosCounters), "base has no QoS overhead or grant log")
   require(ramSeed > 0 && ramSeed < (1 << 16), s"RAM seed $ramSeed: 1 to 65535")
 
   /** This configuration with the known bug `name`, if one is given (VER-04): of the masters
@@ -202,6 +203,7 @@ class Soc(val config: SocConfig) extends SimTop {
     regs.io.mtime := clint.io.time
     port.io.inWindow := regs.io.inWindow
     cpu.io.irq.meip := externalIrq || regs.io.irq
+    if (config.qosCounters) QosCounters.report(port, simctrl.io.mark)
     if (config.qosLog) {
       when(port.io.cpuStart || port.io.dmaStart) {
         printf(p"QOS time=${clint.io.time} cpu=${port.io.cpuStart} dma=${port.io.dmaStart} " +
@@ -400,10 +402,11 @@ object Emit {
         },
         qos = params.getOrElse("qos", base.qos),
         txnOverhead = int("txnOverhead", 0),
+        qosCounters = params.get("qosLog").contains("2"),
         qosLog = params.getOrElse("qosLog", "0") match {
-          case "0" => false
+          case "0" | "2" => false
           case "1" => true
-          case other => throw new IllegalArgumentException(s"qosLog=$other: 0 or 1")
+          case other => throw new IllegalArgumentException(s"qosLog=$other: 0, 1 or 2")
         },
         ramWait = waits,
         ramSeed = seed,
@@ -422,7 +425,7 @@ object Emit {
       "usage: Emit <output dir> [bootRom=<file>] [uartDivider=<n>] [ramBytes=<n>] " +
         "[variant=<Stall|Forward|EarlyBranch>] [divLatency=<34|66>] [fetchDepth=<n>] [tickDivisor=<n>] " +
         "[syncRead=<0|1>] [ramWait=<n|rand<max>:<seed>>] [vgaShift=<n>] [mutant=<name>] [obs=<0|1>] " +
-        "[qos=<base|v0|v1>] [txnOverhead=<0..15>] [qosLog=<0|1>]"
+        "[qos=<base|v0|v1>] [txnOverhead=<0..15>] [qosLog=<0|1|2>]"
     )
     sys.exit(2)
   }
