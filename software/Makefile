@@ -107,6 +107,13 @@ LDFLAGS := -march=$(ARCH) -mabi=ilp32 -nostdlib -static -T runtime/link.ld \
 # Every directory under programs/ and benchmarks/ is a program built from all
 # of its .c and .S files (a .S file is assembled with the same flags).
 PROGRAM_DIRS := $(sort $(patsubst %/,%,$(dir $(wildcard programs/*/*.c programs/*/*.S benchmarks/*/*.c))))
+# Opt-in MyCPU firmware needs the extra V0/V1 MMIO region.
+ifneq ($(filter qos-directed,$(MAKECMDGOALS)),)
+ifneq ($(PLATFORM)/$(HAS_ZICSR),mycpu/y)
+$(error qos-directed requires PLATFORM=mycpu and a Zicsr ARCH)
+endif
+PROGRAM_DIRS += qos/qos-directed
+endif
 PROGRAMS     := $(notdir $(PROGRAM_DIRS))
 dir_of        = $(filter %/$(1),$(PROGRAM_DIRS))
 
