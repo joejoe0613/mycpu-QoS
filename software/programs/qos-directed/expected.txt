@@ -1,0 +1,7 @@
+PASS reject zero-rows
+PASS reject unaligned
+PASS reject overlap
+PASS restart irq w1c
+PASS strided 63 words
+PASS repeat busy-start stop
+check: PASS

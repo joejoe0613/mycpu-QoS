@@ -14,15 +14,7 @@ rm -f "$stem.csv" "$stem.marks"
 }
 cat "$stem.stdout"
 # The only additional console line allowed is the HPM report checked below.
-diff -u - <(grep -v '^perf: hpm ' "$stem.stdout") <<'EXPECTED'
-PASS reject zero-rows
-PASS reject unaligned
-PASS reject overlap
-PASS restart irq w1c
-PASS strided 63 words
-PASS repeat busy-start stop
-check: PASS
-EXPECTED
+diff -u software/programs/qos-directed/expected.txt <(grep -v '^perf:' "$stem.stdout")
 test "$(wc -l < "$stem.marks")" -eq 3
 python3 tools/qos/parse_marks.py "$stem.marks" "$stem.stdout" "$stem.csv" \
     --policy "$policy" --workload qos-directed

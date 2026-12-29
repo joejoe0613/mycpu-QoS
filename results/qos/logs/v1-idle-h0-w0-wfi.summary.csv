@@ -1,0 +1,2 @@
+policy,dma,H,w,bg,periods,P,C,delta,idle_max,D,misses,worst_slack,exit
+v1,idle,0,0,wfi,200,4096,819202,2,564,846,0,153,0
