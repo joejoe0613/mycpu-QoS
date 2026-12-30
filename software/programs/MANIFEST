@@ -53,3 +53,4 @@ quiz-enc   user     T1
 # qos requires the dedicated T5 QoS runners. It is never run on rv32emu.
 qos-directed qos T5
 qos-periodic qos T5
+qos-gemm qos T5

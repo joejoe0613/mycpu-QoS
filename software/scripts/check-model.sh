@@ -184,7 +184,7 @@ ran=0
 for d in programs/*/ benchmarks/*/; do
     name=$(basename "$d")
     rule='(user|mmio-in|vga|privileged)[[:space:]]+T[1-5]'
-    case "$name" in qos-directed|qos-periodic) rule='qos[[:space:]]+T5' ;; esac
+    case "$name" in qos-directed|qos-periodic|qos-gemm) rule='qos[[:space:]]+T5' ;; esac
     if ! grep -Eq "^$name[[:space:]]+$rule\$" "$manifest"; then
         echo "FAIL $name: no valid class in $manifest"
         fail=1

@@ -108,7 +108,7 @@ LDFLAGS := -march=$(ARCH) -mabi=ilp32 -nostdlib -static -T runtime/link.ld \
 # of its .c and .S files (a .S file is assembled with the same flags).
 PROGRAM_DIRS := $(sort $(patsubst %/,%,$(dir $(wildcard programs/*/*.c programs/*/*.S benchmarks/*/*.c))))
 # Standalone QoS tests require a matching MyCPU model and ISA.
-QOS_PROGRAMS := qos-directed qos-periodic
+QOS_PROGRAMS := qos-directed qos-periodic qos-gemm
 PROGRAM_DIRS := $(filter-out $(addprefix programs/,$(QOS_PROGRAMS)),$(PROGRAM_DIRS))
 ifneq ($(filter $(QOS_PROGRAMS),$(MAKECMDGOALS)),)
 ifneq ($(PLATFORM)/$(ARCH),mycpu/rv32im_zicsr)

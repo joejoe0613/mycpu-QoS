@@ -9,7 +9,7 @@ software build and preserves the existing B0 program lists.
 | --- | --- | --- | --- |
 | qos-directed | bash tools/qos/run_directed.sh | No | The T5 golden model lacks the DMA registers and autonomous RAM writes. |
 | qos-periodic | bash tools/qos/run_periodic.sh or bash tools/qos/run_contention.sh | No | The standard replay list does not exercise this timed workload. The runner validates absolute releases, timer samples, results and MARK intervals. The streaming version writes RAM autonomously outside the CPU retirement stream. |
-| qos-gemm (planned) | Pending | No | DMA tile transfers need an independent host oracle. |
+| qos-gemm | bash tools/qos/run_gemm.sh | No | DMA tile transfers need an independent host oracle. |
 
 ## Periodic idle baseline
 
@@ -231,3 +231,51 @@ The first request time is relative to opening MARK, subsequent gaps
 are request minus previous response. The aggregated file includes every
 RAM data access, including non-payload accesses. Job P99 is measured
 from scheduled release, and write_B_per_cycle uses accepted DMA W bytes.
+
+## Tiled GEMM and Task 3 regression
+
+Run `bash tools/qos/run_gemm.sh` to test Forward RV32IM with H=2, w=0,
+synchronous RAM, tick divisor 1 and MARK counters on both policies.
+The CPU multiplies two unsigned 16 by 16 matrices. External rows have
+three padding words. DMA packs A (8 by 16) and B (16 by 8), then scatters
+C (8 by 8). All buffers start on page boundaries. One output tile uses
+32 read bursts and 32 write bursts. Four tiles transfer 1,280 words in
+each direction, with 128 B responses and 5,120 written bytes per mode.
+
+The serial mode waits for each DMA. The prefetch mode starts the next
+A transfer into the inactive bank before computing the current tile.
+B loads and C stores remain synchronous. Both modes include register
+programming and polling in their MARK interval. Guards, input integrity
+and UART output are checked outside it. The host recomputes every dot
+product and checks MARK, HPM and DMA counts. See build/qos/gemm/gemm.csv.
+Compare serial and prefetch within each policy. This workload does not
+establish a real-time bound or require a speedup.
+
+Run the following from the repository root with the T5 prerequisites
+and the same compiler and build settings as B0. Run one suite at a time.
+The benchmark target overwrites build/bench/t5.csv.
+
+```bash
+bash tools/qos/run_task3_regression.sh full
+```
+
+| Stage | Coverage |
+| --- | --- |
+| audit | Host tests and consistency checks on committed calibration, phase and CPU profile data |
+| functional | SoC test suite once, then test-programs, cosim-programs and ACT4 on Forward V0 and V1 |
+| workloads | Directed DMA, MARK, periodic, GEMM, then fresh contention, access and counter replay |
+| bench | DMA idle V1 at H=0, log=0, sync=1, w=0 and w=1 across three pipelines and two ISAs |
+
+Replace full with a stage name to rerun that stage only. Use fresh for
+all stages plus a new 43-point phase sweep and validation. The full mode
+reuses the committed sweep. Streaming deadline misses are observations.
+Keep them in the results even if the functional checks pass.
+
+Inspect build/qos/regression for stage logs and v1-bench-w0.csv and
+v1-bench-w1.csv. Each file is copied immediately after its run. The
+comparator removes only the V1 tag, matches 60 unique keys per wait
+setting and requires exit zero and exact equality of cycles, instret,
+hpm_cycles, hpm_instret and hpm1 through hpm8. Run
+`python3 -B scripts/qos/check_regression.py bench` to recheck the saved
+pair. Inspect comparison.csv for differences in B0 to V1 order.
+The comparator unit tests use temporary fixtures and do not measure RTL.
