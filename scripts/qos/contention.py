@@ -1,4 +1,4 @@
-"""Pre-calibration shared-port fixtures. No measured CPU timing or V2s."""
+"""Shared-port model with optional WFI release anchors and RTL DMA timing."""
 import csv
 import json
 from typing import NamedTuple
@@ -15,13 +15,21 @@ class Access(NamedTuple):
 
 
 def simulate(config, cycles, gaps, *, h=2, w=0, period=4096, length=2048,
-             limit=6, guard=0, quota=None, cap=8, gap=0, launch=0):
+             limit=6, guard=0, quota=None, cap=8, gap=0, launch=0,
+             releases=None, rtl_dma=False):
     """Issue one CPU sequence. gaps[0] is first valid, then response-to-valid gaps.
 
     DMA repeats aligned 64 KiB copies. Strict quota is in beats per direction.
     V0 starts with CPU priority. Outside-window fairness counts consecutive
     CPU grants with eligible DMA, restarting after an in-window grant.
     """
+    # A release replaces a sleep interval, never the preceding service time.
+    # All other requests remain relative to their actual preceding response.
+    releases = releases or {}
+    if any(not 0 <= i < len(gaps) or t < 0 for i, t in releases.items()):
+        raise ValueError("invalid release anchor")
+    if rtl_dma and config not in ("v0", "v1"):
+        raise ValueError("RTL handoffs only calibrated for whole bursts")
     strict = config == "v3" or config.startswith("v2q-")
     if config not in ("v0", "v1", "v3") and config not in {
             f"{kind}-{b}" for kind in ("v2", "v2q") for b in SIZES}:
@@ -56,7 +64,9 @@ def simulate(config, cycles, gaps, *, h=2, w=0, period=4096, length=2048,
                     b = 0
         valid = None
         if len(cpu) < len(gaps):
-            valid = (cpu[-1].response if cpu else 0) + gaps[len(cpu)]
+            previous = cpu[-1].response if cpu else 0
+            i = len(cpu)
+            valid = max(previous, releases[i]) if i in releases else previous + gaps[i]
         force_dma = last == "CPU" if config == "v0" else not inside and run_length >= cap
         if valid is not None and valid <= t and not (b and force_dma):
             end = t + service_time(1, h, w)
@@ -73,10 +83,16 @@ def simulate(config, cycles, gaps, *, h=2, w=0, period=4096, length=2048,
                 if direction == "W":
                     offset = (offset + 16) % 16384
                 direction = "W" if direction == "R" else "R"
-                remaining, ready = 16, end + gap
+                # The registered DMA engine changes direction one edge after
+                # RLAST/B. Its programmed gap applies only after B.
+                pause = 1 + (gap if direction == "R" else 0) if rtl_dma else gap
+                remaining, ready = 16, end + pause
             last, t, run_length = "DMA", end, 0
         else:
-            t += 1
+            if rtl_dma and t < ready:
+                t = min(ready, valid if valid is not None else cycles)
+            else:
+                t += 1
             run_length = 0
     return cpu, dma
 
