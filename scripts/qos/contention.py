@@ -16,13 +16,17 @@ class Access(NamedTuple):
 
 def simulate(config, cycles, gaps, *, h=2, w=0, period=4096, length=2048,
              limit=6, guard=0, quota=None, cap=8, gap=0, launch=0,
-             releases=None, rtl_dma=False):
+             releases=None, rtl_dma=False, driver=None):
     """Issue one CPU sequence. gaps[0] is first valid, then response-to-valid gaps.
 
     DMA repeats aligned 64 KiB copies. Strict quota is in beats per direction.
     V0 starts with CPU priority. Outside-window fairness counts consecutive
     CPU grants with eligible DMA, restarting after an in-window grant.
     """
+    # A coroutine may issue a new absolute valid edge only after receiving
+    # the preceding response. Hold that edge across all arbitration stalls.
+    if driver is not None and (gaps or releases or not rtl_dma):
+        raise ValueError("driver needs RTL timing and no static sequence")
     # A release replaces a sleep interval, never the preceding service time.
     # All other requests remain relative to their actual preceding response.
     releases = releases or {}
@@ -44,6 +48,9 @@ def simulate(config, cycles, gaps, *, h=2, w=0, period=4096, length=2048,
     t = run_length = offset = 0
     ready, remaining, direction = launch, 16, "R"
     last, epoch = "DMA", -1
+    request = next(driver, None) if driver is not None else None
+    if request is not None and request < 0:
+        raise ValueError("negative request")
     while t < cycles:
         new_epoch, phase = divmod(t, period)
         if new_epoch != epoch:
@@ -62,7 +69,7 @@ def simulate(config, cycles, gaps, *, h=2, w=0, period=4096, length=2048,
                 b = min(fixed, remaining)
                 if b > available:
                     b = 0
-        valid = None
+        valid = request
         if len(cpu) < len(gaps):
             previous = cpu[-1].response if cpu else 0
             i = len(cpu)
@@ -71,6 +78,13 @@ def simulate(config, cycles, gaps, *, h=2, w=0, period=4096, length=2048,
         if valid is not None and valid <= t and not (b and force_dma):
             end = t + service_time(1, h, w)
             cpu.append(Access(valid, t, end, valid % period < length))
+            if driver is not None:
+                try:
+                    request = driver.send(end)
+                except StopIteration:
+                    request = None
+                if request is not None and request < end:
+                    raise ValueError("request before response")
             run_length = run_length + 1 if b and not inside else 0
             last, t = "CPU", end
         elif b:
