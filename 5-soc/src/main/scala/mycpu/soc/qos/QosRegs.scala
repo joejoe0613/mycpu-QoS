@@ -32,7 +32,7 @@ class PortSettings extends Bundle {
 /** AXI4-Lite slave at the full physical address. The DMA master connects to
   * QosPort separately. Only inWindow affects V1 arbitration.
   */
-class QosRegs(ramBase: BigInt, ramBytes: BigInt, h: Int = 0, w: Int = 0) extends Module {
+class QosRegs(ramBase: BigInt, ramBytes: BigInt, h: Int = 0, w: Int = 0, calibration: Boolean = false) extends Module {
   require(h >= 0 && h <= 15 && w >= 0 && w <= 255)
   val io = IO(new Bundle {
     val bus = Flipped(new Axi4LiteIO)
@@ -81,7 +81,36 @@ class QosRegs(ramBase: BigInt, ramBytes: BigInt, h: Int = 0, w: Int = 0) extends
     reg
   }
   private val control = field(0,0,12)
-  ctrl.start := hit(0) && written(0)
+  private val launch = hit(0) && written(0)
+  ctrl.start := launch
+  if (calibration) {
+    // Simulation stimulus only. Schedule the actual engine START, never
+    // gate AXI VALID or READY. Firmware holds the descriptor until STOP.
+    val at = field(0x128)
+    val armed = RegInit(false.B)
+    val fire = armed && io.mtime(31,0) === at && !ctrl.stop
+    when(launch) {
+      assert(!armed && !ctrl.busy && at > io.mtime(31,0))
+      armed := true.B
+    }.elsewhen(fire || ctrl.stop) { armed := false.B }
+    ctrl.start := fire
+    val first = RegInit(false.B)
+    when(fire) {
+      first := true.B
+      printf(p"PHASE start ${io.mtime}\n")
+    }
+    val d = io.dma
+    when(d.ar.fire || d.aw.fire) {
+      first := false.B
+      when(first || io.mtime(11,0).andR) {
+        val a = Mux(d.ar.fire, d.ar.bits, d.aw.bits)
+        printf(p"PHASE addr ${io.mtime} ${d.ar.fire} ${a.addr} ${a.len}\n")
+      }
+    }
+    when(hit(0x124) && payload.strb(0)) {
+      printf(p"PHASE store ${io.mtime} ${written(3,0)}\n")
+    }
+  }
   ctrl.stop := hit(0) && written(1)
   ctrl.repeatCopy := control(2)
   ctrl.irqEnable := control(3)
@@ -161,7 +190,9 @@ class QosRegs(ramBase: BigInt, ramBytes: BigInt, h: Int = 0, w: Int = 0) extends
   private val table = QosMap.offsets.zip(Seq(control,status) ++ descRegs ++
     Seq(flags,qosStatus,period,start,length,lat,guard,qr,qw,limit))
   private def mapped(a: UInt): Bool = table.map(x => a === absolute(x._1)).reduce(_ || _)
-  bus.b.bits.resp := RegEnable(Axi4Lite.resp(!mapped(addr)),write)
+  private def writable(a: UInt): Bool =
+    if (calibration) mapped(a) || a === absolute(0x128) else mapped(a)
+  bus.b.bits.resp := RegEnable(Axi4Lite.resp(!writable(addr)),write)
 
   // Snapshot both RDATA and RRESP at AR.fire, including live status fields.
   private val rValid = RegInit(false.B)

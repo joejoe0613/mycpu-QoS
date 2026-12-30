@@ -187,3 +187,47 @@ It contains per-case hardware counts, trace totals, job and access P99s
 in cycles, deadlines, misses and DMA rates. A passing check validates
 consistency. Misses and equal V0/V1 results are valid measurements.
 No V0/V1 speedup or cross-platform absolute timing is required.
+
+## 3G-3D | Phase calibration
+
+Run `bash tools/qos/run_phase.sh` first. It selects h2-win2048-lat6,
+w=0, guard=0, gap=0, unlimited credit, WFI, tick divisor 1. Inspect
+build/qos/phase/primary/{phase.csv,cpu-profile.csv,calibration.json}.
+The optional argument `all` runs all 43 grid points under build/qos/phase/all.
+Both modes retain ten summary rows per point (two idle and eight streaming).
+The 200 jobs in a row share one DMA launch. Each search trial is a separate
+firmware run. The search.csv in each point directory retains rejected trials.
+The all run can take substantially longer. Allow room for a temporary idle
+observation trace plus the saved logs. Only publish the complete reviewed
+all-grid calibration and CPU profile to the paths named in grid.json.
+
+**Stimulus.** QOS_LOG=3 is a separate simulation build. A write-only
+32-bit target at QoS offset 0x128 schedules CTRL.START for CLINT tick
+E-P+offset, with the descriptor and repeat bit held constant. The firmware
+arms it before E-P. No AXI handshake is forced. BUSY follows the engine,
+so it remains low while armed. STOP cancels a pending trigger. This
+fixture assumes one start, no wrap, and one tick per clock. Modes 0, 1
+and 2 retain the original MMIO map and immediate START behavior.
+
+**Evidence.** Inspect the PHASE lines in each .stderr (or .raw) file.
+start is the engine trigger, addr records mtime, AR=1/AW=0, byte address
+and AXI LEN. Only the first handshake and handshakes at phase 4095 are
+logged. Select the first descending non-fixed V1 offset whose 16-beat
+address fires at exactly E-1. V0 uses the same offset regardless of its
+handshake time. No hit is an error. The three fixed offsets are 0, 1025
+and 2055. A matching edge is a calibration condition, not a speedup test.
+
+**ISR.** The calibration handler writes LEN_LIMIT=1. V0/V1 ignore this
+limit. Pair rising MTIP at each scheduled release with the register
+commit edge, including the ISR prologue. Validate all 201 pairs and
+exclude the closing interrupt from the 200 per-job .isr.csv rows.
+Use the largest latency across the four V1 streams for L_isr, keep
+the idle maximum separately and compute A = H + 16*(1+w) + G + L_isr.
+The leads are A-8, A and A+8. Derive D afresh from idle runs with this
+instrumented firmware. Avoid mixing their results with 3G-3C baselines.
+
+**CPU profile.** Replay V1 idle once per (H,w) with the data bus probe.
+The first request time is relative to opening MARK, subsequent gaps
+are request minus previous response. The aggregated file includes every
+RAM data access, including non-payload accesses. Job P99 is measured
+from scheduled release, and write_B_per_cycle uses accepted DMA W bytes.

@@ -24,12 +24,16 @@ def check(stem, ref):
     marks = read(stem.parent, ".marks")
     if marks != read(ref, ".marks") or b"".join(lines) != read(ref, ".stdout"):
         raise ValueError(f"{stem}: replay differs from contention run")
+    return decode(stem, marks, logs[0])
+
+
+def decode(stem, marks, report):
     a, b, end = marks.decode().splitlines()
     start, _ = match(r"mark cycle=(\d+) instret=(\d+)", a)
     stop, _ = match(r"mark cycle=(\d+) instret=(\d+)", b)
     total, _ = match(r"end cycles=(\d+) instret=(\d+) exit=0", end)
     pattern = "QOS_COUNTS " + " ".join(k + r"= *(\d+)" for k in FIELDS)
-    vals = match(pattern, logs[0].decode().strip())
+    vals = match(pattern, report.decode().strip())
     n, cpu, dma, forced, cw, dw, r, w, wb, resp = vals
     if not (0 < start < stop < total and stop-start == n and 0 < cpu <= n
             and cpu+dma <= n and forced <= dma and max(cw, dw, r, w, resp) <= n):

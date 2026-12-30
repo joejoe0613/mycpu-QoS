@@ -21,7 +21,7 @@ def write(path, rows):
         writer.writerows(rows)
 
 
-def parse(stem, policy, h=0, bg="wfi", calibration=None):
+def parse(stem, policy, h=0, bg="wfi", calibration=None, *, phase=False, w=0):
     def file(ext):
         return Path(str(stem) + ext)
     lines = file(".stdout").read_text().splitlines()
@@ -33,8 +33,9 @@ def parse(stem, policy, h=0, bg="wfi", calibration=None):
     if calibration is not None:
         if not perf:
             raise ValueError("missing DMA report")
+        tag = "start_target" if phase else "launch_sample"
         verified, loop, steps, launch = match(
-            r"perf: verified_bytes=(\d+) loop=(\d+) steps=(\d+) launch_sample=(\d+)", perf.pop(0))
+            rf"perf: verified_bytes=(\d+) loop=(\d+) steps=(\d+) {tag}=(\d+)", perf.pop(0))
         if verified != 65536 or loop != int(bg == "loop") or bool(steps) != bool(loop):
             raise ValueError("DMA validation or background mismatch")
     elif bg != "wfi":
@@ -48,7 +49,7 @@ def parse(stem, policy, h=0, bg="wfi", calibration=None):
         with calibration.open() as f:
             ref, = csv.DictReader(f)
         if any(ref.get(k) != str(v) for k, v in dict(
-                policy=policy, dma="idle", H=h, w=0, bg="wfi", periods=N, P=P,
+                policy=policy, dma="idle", H=h, w=w, bg="wfi", periods=N, P=P,
                 idle_max=idle, D=d, exit=0).items()):
             raise ValueError("incorrect idle baseline")
         if not epoch-P <= launch < epoch:
@@ -92,11 +93,11 @@ def parse(stem, policy, h=0, bg="wfi", calibration=None):
     maximum = responses[-1] if completed else ""
     dma = "stream" if calibration else "idle"
     write(file(".jobs.csv"), rows)
-    write(file(".summary.csv"), [dict(policy=policy, dma=dma, H=h, w=0, bg=bg,
+    write(file(".summary.csv"), [dict(policy=policy, dma=dma, H=h, w=w, bg=bg,
           periods=N, P=P, C=c, delta=c-N*P, idle_max=idle, D=d, misses=misses,
           worst_slack=worst, exit=0, completed=completed, response_p99=p99,
           response_max=maximum, bg_steps=steps, verified_bytes=verified,
-          launch_sample_offset=launch-(epoch-P) if calibration else "")])
+          **{("target_offset" if phase else "launch_sample_offset"): launch-(epoch-P) if calibration else ""})])
     print(f"PASS {policy} H={h} {dma}/{bg} jobs={N} C={c} delta={c-N*P} idle_max={idle} "
           f"D={d} misses={misses} worst_slack={worst} response_p99={p99} max={maximum}")
 

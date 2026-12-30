@@ -56,13 +56,27 @@ static int configure(void)
     qos_write(QOS_REG_COLS, WORDS);
     qos_write(QOS_REG_SRC_STRIDE, 0);
     qos_write(QOS_REG_DST_STRIDE, 0);
+#ifdef PHASE_OFFSET
+    qos_write(QOS_REG_GAP, PHASE_GAP);
+#else
     qos_write(QOS_REG_GAP, 0);
+#endif
     qos_write(QOS_REG_WIN_PERIOD, P);
     qos_write(QOS_REG_WIN_START, START);
+#ifdef PHASE_OFFSET
+    qos_write(QOS_REG_WIN_LEN, PHASE_LEN);
+    qos_write(QOS_REG_LAT_MAX, PHASE_LAT);
+    qos_write(QOS_REG_GUARD, PHASE_GUARD);
+    qos_write(QOS_REG_BUDGET_R, PHASE_BUDGET);
+    qos_write(QOS_REG_BUDGET_W, PHASE_BUDGET);
+    qos_write(QOS_REG_QOS_CTRL, QOS_WIN_ENABLE | QOS_APPLY |
+              (PHASE_BUDGET ? QOS_READ_ENABLE | QOS_WRITE_ENABLE : 0));
+#else
     qos_write(QOS_REG_WIN_LEN, P / 2);
     qos_write(QOS_REG_LAT_MAX, 6);
     qos_write(QOS_REG_GUARD, 0);
     qos_write(QOS_REG_QOS_CTRL, QOS_WIN_ENABLE | QOS_APPLY);
+#endif
     for (unsigned n = 0; n < P; n++) {
         unsigned status = qos_read(QOS_REG_QOS_STATUS);
         if (!(status & QOS_PENDING))
@@ -113,6 +127,10 @@ __attribute__((interrupt("machine"), aligned(4))) static void timer(void)
         mmio_write32(SIMCTRL_BASE + SIMCTRL_EXIT, 2);
         for (;;) {}
     }
+#ifdef PHASE_OFFSET
+    // Measure a real register commit. V0/V1 ignore the limit.
+    qos_write(QOS_REG_LEN_LIMIT, 1);
+#endif
     unsigned k = released;
     if (k == N) {
         mmio_write32(SIMCTRL_BASE + SIMCTRL_MARK, 2);
@@ -158,12 +176,20 @@ int main(void)
     arm(release(0));
     unsigned launch = 0;
     if (ref) {
+#ifdef PHASE_OFFSET
+        launch = epoch - P + PHASE_OFFSET;
+        qos_write(0x128u, launch);  // simulation-only scheduled START tick
+        qos_write(QOS_REG_CTRL, QOS_REPEAT | QOS_START);
+        if (now() >= epoch - P)
+            return 7;
+#else
         unsigned target = epoch - P;
         while (now() < target) {}
         launch = now();
         qos_write(QOS_REG_CTRL, QOS_REPEAT | QOS_START);
         if (qos_read(QOS_REG_STATUS) != QOS_BUSY || now() >= epoch)
             return 7;
+#endif
     }
     unsigned count = 0, steps = 0;
     for (;;) {
@@ -216,7 +242,11 @@ int main(void)
     }
     if (ref) {
         idle = ref;
+#ifdef PHASE_OFFSET
+        printf("perf: verified_bytes=65536 loop=%u steps=%u start_target=%u\n",
+#else
         printf("perf: verified_bytes=65536 loop=%u steps=%u launch_sample=%u\n",
+#endif
                loop, steps, launch);
     }
     unsigned d = 3 * idle / 2, misses = 0;
