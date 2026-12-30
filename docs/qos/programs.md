@@ -153,3 +153,37 @@ excluding instruction fetch and MMIO. The DMA tap is on the QosPort input.
   read and write bytes. Neither metric certifies completed copies. Use
   firmware verification for data integrity. Do not assume equal read and
   write counts across MARK boundaries.
+
+## 3G-3C-3 | Cross-validation and regression
+
+Run `bash tools/qos/run_cross_validation.sh` from the repository root.
+The default uses the complete local contention and access matrices and
+replays all 12 counter cases, expanding the four-case counter smoke test.
+Use `fresh` to rebuild all three matrices in order (this replaces local
+build results). Use `check` to validate existing complete outputs without
+invoking the RTL tools. Keep the files from the same checkout and toolchain.
+
+The runner executes the periodic, access and cross-validation Python
+suites. The latter mutates temporary copies only. The checker reparses
+each firmware stdout/MARK pair in a temporary directory, verifies common
+idle calibration within each H, compares replay logs and checks exported
+comparison.csv and counters.csv by case. For each of 200 completed jobs,
+check all 64 table reads and 16 result writes against ELF symbol ranges.
+The first-to-last payload span must fit within the measured job duration.
+Other RAM accesses also count toward the CPU grant and wait totals.
+
+For this single-outstanding CPU master, cpu_starts must equal the RAM
+row count. cpu_wait must equal the sum of accepted minus issue, using
+the later write handshake. Check each row's timing, gap and direction
+and recompute nearest-rank latency summaries. The DMA checks are bounds,
+since the CPU trace cannot independently observe DMA traffic. This workload
+has aligned 16-beat read/write pairs and at most one pair in progress.
+At either MARK, 0 to 16 read or write beats may precede the matching B,
+and up to two grants may precede it. Subtracting two such snapshots allows
+a signed difference. Revisit these bounds for fragmentation or pipelining.
+
+Only a complete successful check publishes build/qos/cross-validation.csv.
+It contains per-case hardware counts, trace totals, job and access P99s
+in cycles, deadlines, misses and DMA rates. A passing check validates
+consistency. Misses and equal V0/V1 results are valid measurements.
+No V0/V1 speedup or cross-platform absolute timing is required.
