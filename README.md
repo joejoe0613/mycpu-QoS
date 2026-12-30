@@ -4,15 +4,15 @@
 
 How much DMA throughput does it cost to let the CPU meet a deadline? This project studies that trade-off by varying how long a DMA transfer can occupy a shared memory port before the arbiter can serve the CPU again.
 
-**Current status** — The AXI-RT reference study is complete. The Python model now selects a fragment size at a single decision point. The next step is to predict throughput and CPU blocking over successive fragments. Shared-port RTL measurements are pending.
+**Current status** — Task 3 is complete for the V0 and V1 shared-port designs. Idle V1 matched all 120 baseline cases. Under continuous DMA, both policies missed every deadline in the eight initial streaming runs. The next step is to validate the Task 2 model against the measured CPU gaps and DMA launch phases before implementing fragmentation.
 
 ## Design under study
 
-The starting point is the [MyCPU T5 SoC](5-soc/). The proposed extension gives the CPU data master and a DMA engine access to a shared AXI4 memory port. A burst splitter creates arbitration opportunities between fragments. A controller will choose the fragment size using the remaining time and byte budget.
+The [MyCPU T5 SoC](5-soc/) now shares a memory port between CPU data accesses and a DMA engine. V0 uses round-robin arbitration. V1 prioritizes the CPU and limits consecutive CPU grants outside the protected window when DMA is waiting. Both retain ownership through the burst response. The proposed splitter would add arbitration opportunities within a long transfer.
 
 For example, a 16-beat read starting at `0x1000` with four bytes per beat transfers 64 bytes. A four-beat limit produces four requests at `0x1000`, `0x1010`, `0x1020` and `0x1030`. The DMA must still receive 16 ordered beats with a single final `RLAST`. Smaller fragments allow more frequent arbitration but may reduce throughput.
 
-The evaluation will compare round-robin arbitration, CPU priority, fixed fragment sizes and adaptive fragmentation. The main measures are CPU request latency, deadline misses and DMA throughput.
+The next comparison will evaluate fixed and adaptive fragment sizes against V0 and V1 using CPU request latency, deadline misses and DMA write throughput.
 
 ## Evidence so far
 
@@ -20,12 +20,15 @@ The evaluation will compare round-robin arbitration, CPU priority, fixed fragmen
 | --- | --- | --- |
 | T5 baseline without DMA | Adding one RAM wait state increased cycle counts by 45.80% on average across 60 matched runs. Retired instruction counts were unchanged within each pair. | [Method](docs/qos/baseline.md) · [Wait 0](results/qos/b0-bench-w0.csv) · [Wait 1](results/qos/b0-bench-w1.csv) |
 | Standalone AXI-RT budget counter | All 14 directed checks passed. With 8 bytes left, a 16-byte charge produced a raw value of 248 and asserted the spent flag. A simultaneous reload took priority over a charge. | [Testbench](reference/axi_rt/tb/tb_rt_counter.sv) · [Simulation log](results/qos/reference/counter.log) |
-
 | AXI-RT reference sweep (Task 1) | Checked 1,024 read and write cases. The 512 modifiable cases produced 1,140 fragments. For non-modifiable requests, the reference rejected some bursts that fit within the limit. | [Behavior and porting decisions](docs/qos/port.md) · [Traces](results/qos/ref/) |
 | Experiment grid (Task 2C) | Validated 43 parameter points covering 1,932 **planned** runs. | [Grid](docs/qos/grid.json) · [Validator](scripts/qos/grid.py) |
 | Python fragment selector (Task 2D) | An independent checker found zero mismatches across 276,480 regular decisions and 24 directed cases. | [Model](scripts/qos/model.py) · [Checker](scripts/qos/check_select.py) · [Directed cases](results/qos/model/select-directed.csv) |
+| SoC regression | 185 Scala tests passed. Each policy passed 25 programs, 17 golden-model replays and 101 ACT4 tests. Idle V1 matched B0 in all 12 checked fields for each of 120 cases. | [Test log excerpt](results/qos/task3/summary.log) · [Comparison](results/qos/task3/comparison.csv) |
+| Periodic CPU jobs | All 2,400 jobs completed. Idle runs missed 0 of 800 deadlines. Streaming runs missed 1,600 of 1,600 deadlines. | [12 cases](results/qos/task3/periodic-summary.csv) · [Workloads](docs/qos/programs.md) |
+| Phase calibration | All 43 points captured a V1 16-beat address handshake one cycle before release. The full regression checked the existing 430 rows and 109,000 CPU accesses. | [Calibration](docs/qos/calibration.json) · [Phases](results/qos/phase.csv) · [CPU profile](results/qos/cpu-profile.csv) |
+| Tiled GEMM | Prefetch reduced the measured interval from 101,819 to 101,361 cycles on both policies. All 1,024 output checks passed. | [GEMM data](results/qos/task3/gemm.csv) · [Host check](tools/qos/check_gemm.py) |
 
-The baseline quantifies sensitivity to RAM latency. The reference sweep records how the pinned RTL behaves, including corner cases. The selector checks cover the Python decision rule. CPU deadline misses and DMA throughput under contention remain to be measured.
+The [Task 3 report](docs/qos/task3-results.md) separates functional correctness from deadline compliance and explains how the calibration informs the next experiments.
 
 [Waveform gallery](docs/qos/figures/) · [AXI-RT test harness](tools/qos/ref/)
 
@@ -38,6 +41,17 @@ For example, with two cycles of setup and one cycle per beat, a four-beat fragme
 ## Reproduce the checks
 
 Run each block from the repository root.
+
+### Shared-port regression
+
+With the T5 toolchain and ACT4 prerequisites installed, run the following commands from the repository root.
+
+```sh
+bash tools/qos/run_task3_regression.sh audit
+bash tools/qos/run_task3_regression.sh full
+```
+
+The audit checks the committed calibration without RTL simulation. The full run includes the audit and rebuilds the workload measurements. Use `fresh` instead of `full` to also regenerate the 43-point sweep. Save the benchmark outputs before running another benchmark. See [firmware and reproduction instructions](docs/qos/programs.md).
 
 ### Python model
 
