@@ -96,3 +96,166 @@ with zero accepted upstream RLASTs after a live limit change. Matching these
 observations does not establish protocol compliance. For the port, check
 WLAST stability during stalls and keep the active limit fixed while earlier
 responses are outstanding.
+
+## Task 4A — Chisel port contract
+
+This section defines the implementation and test interfaces. It makes no
+claim about RTL equivalence. The reference is [AXI-RT v0.0.0-alpha.10](https://github.com/pulp-platform/axi_rt/tree/v0.0.0-alpha.10)
+at `50153a346b753dc2bc7723c446656a43db35d02d`. The port directory is
+[axirt](../../5-soc/src/main/scala/mycpu/soc/qos/axirt/). Keep the upstream
+copyright, author and SHL-0.51 notices, source path, tag and a prominent
+description of modifications in each translated file. The upstream
+[LICENSE](../../5-soc/src/main/scala/mycpu/soc/qos/axirt/LICENSE) applies
+to the translated modules. Other MyCPU code retains its existing license.
+
+| Planned module | Upstream file | Responsibility |
+|---|---|---|
+| RtCounter.scala | src/axi_rt_unit_counter.sv (module ax_rt_unit_counter) | One directional budget and period counter |
+| FragSeq.scala | src/axi_gran_burst_splitter.sv | One original DMA burst, one downstream fragment outstanding, response reconstruction |
+
+### Integration boundary
+
+In Soc.scala keep the CPU adapter on port.io.cpu and ram.io.d on port.io.mem.
+Leave base, V0 and V1 unchanged. For V2 variants, insert FragSeq between
+regs.io.dma (DmaEngine via DmaControl) and port.io.dma. QosPort remains
+the only RAM data master. Reuse the existing AXI bundles and PortSettings.
+
+| Proposed signal | Direction relative to FragSeq | Meaning |
+|---|---|---|
+| up | Flipped(new Axi4IO) | Original DMA transactions |
+| down | new Axi4IO | Fragment transactions to QosPort |
+| lenLimit | Input UInt(4.W) | Encoded V2 limit, 0 means one beat |
+| candidateWrite, candidateValid | Output Bool each | Pending fragment before admission |
+| candidateBeats | Output UInt(5.W) | Proposed size 1 through 16, zero when idle |
+| admit | Input Bool | Permission for a new fragment, independent of downstream READY |
+| readCharge, writeCharge | Output Bool each | Exactly down.ar.fire or down.aw.fire respectively |
+| chargeBytes | Output UInt(7.W) | Four times the accepted fragment size, up to 64 bytes |
+
+Candidate metadata must be available before admit. Never derive permission
+from the resulting handshake. Save a stalled offer until accepted. QosPort
+may see a DMA offer while the CPU wins arbitration. Its outside-window
+fairness logic counts competing CPU starts and forces DMA at CPU_RUN_MAX=8.
+Use that V1 arbitration for all V2 variants, including the forced event
+output. Keep original-burst, fragment-start and charge events distinct.
+A W-first grant can start a transaction but cannot charge an address twice.
+
+### Policy and credit
+
+| Policy | Size source | Admission |
+|---|---|---|
+| V2-b | Elaboration constant b in 1, 2, 4, 8, 16 | AXI-RT budget per direction |
+| V2s | regs.io.lenLimit sampled for the next original AR or AW | Same as V2-b |
+| V2q-b | Same fixed b | Require credit for the entire next fragment |
+| V3 (Task 5) | New choice at each fragment boundary | Strict credit, wait on zero choice |
+
+For V2s the limit is independent of shadow apply. Snapshot it when first
+offering an original request and retain it through stalls and all fragments.
+The primary protected setting is LEN_LIMIT=3 for four beats, restored to 15.
+Each original read and write takes a separate snapshot. Consume active
+settings from regs.io.active. Never use shadow values for live admission.
+Read and write budgets are independent 32-bit byte counts. Disabled means
+unlimited. Enabled with zero credit blocks a new fragment. Do not gate an
+already offered address, remaining data or responses on later budget changes.
+
+For V2q use the same mtime phase as the active window. Reload first on phase
+zero, then debit an address accepted on that edge against the new period.
+Reserve admission before offering AW or W, even when W goes first. A strict
+fixed fragment that does not fit waits for reload without shrinking.
+A permanently undersized budget cannot guarantee progress. Keep strict
+accounting separate from the raw counter below.
+
+### RtCounter interface and edge contract
+
+Use parameterized widths for the 8-bit reference tests and 32-bit SoC
+budgets. A period of P cycles uses the reload value P-1. Widen the
+subtraction before encoding 65536 as 65535. Map active-low reference reset
+to the Chisel reset in the comparison harness.
+
+| Inputs | Outputs |
+|---|---|
+| enable, periodAbort, axHappening (Bool) | spent (Bool) |
+| axBytes (7 bits), budget (BudgetWidth), period (PeriodWidth) | budgetLeft (BudgetWidth), periodLeft (PeriodWidth) |
+
+The following rules use pre-edge values. Reset clears both counts and the
+borrow bit. The raw counter exposes spent when budgetLeft is zero or the
+borrow bit is set.
+
+1. When periodLeft is zero or periodAbort is asserted, load period.
+   Otherwise decrement on enable and hold when disabled.
+2. When periodLeft is zero, reload budget and clear borrow, even if disabled
+   or a charge coincides. Abort alone does not trigger a budget reload.
+3. Otherwise subtract axBytes only on enable && axHappening && !spent.
+   Retain the extra borrow bit and expose the low BudgetWidth bits.
+   For example, 8 minus 16 yields 248 and spent in the 8-bit test.
+   A blocked counter holds this state until reload.
+
+Check raw behavior independently of upstream isolation. Track accepted and
+charged bytes separately in the integrated test, especially B3 and B4.
+
+### Fragment and response state
+
+Support aligned INCR DMA words, size 2, ID 0, 1–16 beats, no 4 KiB
+crossing. The CPU bypasses this logic. For a modifiable request compute
+B = min(remaining, widened limit + 1). Emit AxLEN=B-1 and advance by
+4B bytes per accepted address exactly once. Preserve size, burst, cache
+and ID. Store the original and fragment beat counts separately. Never
+recompute an offered payload from a live limit.
+
+- Read: preserve data, ID and RRESP on each beat. Retire the downstream
+  fragment on its accepted RLAST. Expose upstream RLAST only on the final
+  original beat. Drain errors and let DmaEngine handle them.
+- Write: obtain the address metadata before offering W. Allow AW and W
+  to handshake independently, including W first. Track AW acceptance
+  separately. Advance data only on W.fire. Preserve WDATA and WSTRB.
+  Drive WLAST on the last beat of each fragment and hold it while stalled.
+  Check the original WLAST separately. Consume intermediate B responses,
+  accumulate any SLVERR, and return exactly one stable upstream B containing
+  the merged status, including the last response.
+- At a fragment boundary, allow a new grant on the accepted RLAST or B
+  edge. Route the retiring response using the old owner. Avoid an extra
+  request-only state when the next fragment is ready. A stalled response
+  cannot release the port. Check all R→R, R→W, W→R and W→W combinations.
+
+### Differences and verification plan
+
+| Case | Reference evidence | Chisel requirement |
+|---|---|---|
+| Non-modifiable subset | support.csv shows split above the limit and SLVERR below it | Forward whole without fabricating SLVERR. Only those exact cells may differ. Propagate real RAM errors. |
+| Limit changes | D4 loses the original RLAST | Freeze original V2 limit and each offered fragment length |
+| Stalled last W | D2 changes WLAST on acceptance | Hold all offered bits stable through READY |
+| Transaction timing | Reference can queue addresses | Serialize fragments and compare ordered transfers. Check SoC timing separately. |
+
+**Open timing issue for integration.** At commit c815628, DmaEngine enters
+write after accepted final R and enters issue after B. With GAP=0 this adds
+one cycle at each original direction change, as modeled in Task 2.
+The project requires same-edge handoff for successful back-to-back copies.
+Test this independently of internal fragment handoff. Check forwarding of
+the just-returned word on a single-beat copy and suppress speculative requests
+on error, stop or end of work. Record any measured prediction differences
+in model-errors.md. Keep the original prediction unchanged.
+
+### Reproduction and handoff
+
+From a full checkout with the pinned reference submodules initialized:
+
+```bash
+bash scripts/qos/check_order.sh
+make -C tools/qos/ref check-pins
+python3 -B scripts/qos/check_ref.py
+python3 -B scripts/qos/port_vectors.py
+```
+
+The last command generates expected Chisel transactions under
+`build/qos/port-contract/` from the Task 1 grid. The tables describe the
+intended port behavior, not hardware measurements. The support matrix has
+256 cells shared by R and W. The 240 exceptional cells account for 480
+directional cases. Do not waive all non-modifiable comparisons.
+
+In Task 4D run 10 seeds of 100,000 transactions each with independent
+backpressure, a timeout, per-seed len × len_limit coverage and ordered
+payload and count comparisons on all five channels. Keep the stimulus
+limit fixed while either side is busy. Compare both counters cycle by
+cycle on identical events. Directed live-limit and stall tests remain
+separate. In Task 4G check all 860 fixed runs. For the 840 WFI rows require
+absolute relative throughput error at most 5% per positive measurement
+and exact zero for measured zero. Report V2s separately.
