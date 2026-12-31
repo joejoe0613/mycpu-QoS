@@ -80,4 +80,4 @@ if __name__ == "__main__":
             out.writeheader()
             out.writerows(rows)
     print("PASS 36 core + 7 slices = 43 points, 1932 unique planned runs")
-    print("Task 3 inputs pending: V1 boundary offset, streaming L_isr and CPU profile")
+    print("Use sweep.py to resolve offsets, leads and measured CPU timing.")
