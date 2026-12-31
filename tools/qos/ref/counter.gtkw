@@ -1,0 +1,17 @@
+@28
+tb_counter_diff.clock
+tb_counter_diff.reset
+tb_counter_diff.enable
+tb_counter_diff.period_abort
+tb_counter_diff.ax_happening
+@24
+tb_counter_diff.ax_bytes[6:0]
+tb_counter_diff.period[7:0]
+tb_counter_diff.budget[7:0]
+tb_counter_diff.ref_period[7:0]
+tb_counter_diff.dut_period[7:0]
+tb_counter_diff.ref_left[7:0]
+tb_counter_diff.dut_left[7:0]
+@28
+tb_counter_diff.ref_spent
+tb_counter_diff.dut_spent

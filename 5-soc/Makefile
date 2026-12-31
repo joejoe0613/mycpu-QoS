@@ -110,6 +110,7 @@ endif
 TASK_PROJECT      := soc
 TASK_PACKAGE      := mycpu.soc
 TASK_SOURCE_DIRS  := $(CURDIR)/src/main/scala/mycpu/soc/qos \
+                     $(CURDIR)/src/main/scala/mycpu/soc/qos/axirt \
                      $(CURDIR)/src/main/scala/mycpu/soc \
                      $(abspath ../4-pipeline/src/main/scala/mycpu/pipeline) \
                      $(abspath ../3-csr-trap/src/main/scala/mycpu/csrtrap) \

@@ -259,3 +259,38 @@ cycle on identical events. Directed live-limit and stall tests remain
 separate. In Task 4G check all 860 fixed runs. For the 840 WFI rows require
 absolute relative throughput error at most 5% per positive measurement
 and exact zero for measured zero. Report V2s separately.
+
+## Task 4B — Standalone counter checks
+
+Run `bash tools/qos/run_rt_counter.sh` after initializing the Task 1
+submodules. This checks the pins and license, runs RtCounterSpec and emits
+the Chisel counter into build/qos/rt-counter. The Verilator harness drives
+the emitted module and ax_rt_unit_counter from the same inputs. It samples
+periodLeft, budgetLeft and spent one nanosecond after each rising edge.
+Reset comparisons are edge-based. The harness does not test asynchronous
+assertion between edges.
+
+Each width pair (period/budget 8/8 and 16/32) gets 21 directed cycles and
+10,000 deterministic xorshift cycles starting at 0x4b2026ab. A separate
+8-bit replay records just the first 17 cycles. Open it from the repo root.
+
+```sh
+gtkwave build/qos/rt-counter/counter.vcd build/qos/rt-counter/counter.gtkw
+```
+
+| Rising edge (ns) | Expected state after the edge |
+|---:|---|
+| 15 | Load 24 bytes and period 3 while disabled |
+| 25, 35 | Two charges of 16 leave 8, then 248 with spent high |
+| 45 | Block a charge while spent, period reaches zero |
+| 55 | Expiry restores 32 bytes and clears spent |
+| 65 | Exact exhaustion leaves 0 with spent high |
+| 95 | Reload 64 bytes |
+| 105, 115 | No event, then disabled. Both keep 64 bytes |
+| 125 | Abort loads period 5 and a simultaneous debit leaves 48 bytes |
+| 135 | Disabled abort reloads period 1 and preserves 48 bytes |
+| 145, 155 | Debit to 40 and period zero, then reload 96 despite a charge |
+
+This compares one raw counter. Admission, isolation and per-direction
+wiring remain separate integration checks. The splitter comparison is
+covered by the Task 4D plan above.
