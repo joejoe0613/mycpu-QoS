@@ -4,7 +4,7 @@
 
 How much DMA throughput does it cost to let the CPU meet a deadline? This project studies that trade-off by varying how long a DMA transfer can occupy a shared memory port before the arbiter can serve the CPU again.
 
-**Current status** — Task 3 is complete for the V0 and V1 shared-port designs. Idle V1 matched all 120 baseline cases. Under continuous DMA, both policies missed every deadline in the eight initial streaming runs. The next step is to validate the Task 2 model against the measured CPU gaps and DMA launch phases before implementing fragmentation.
+**Current status** — Task 3 is complete for the V0 and V1 shared-port designs. Idle V1 matched all 120 baseline cases. Under continuous DMA, both policies missed every deadline in the eight initial streaming runs. The [Task 2 prediction](docs/qos/prediction.md) covers all 1,932 model runs. At the primary point, V3 meets the single-access bound but misses the job deadline. Fragmented RTL remains untested.
 
 ## Design under study
 
@@ -12,7 +12,7 @@ The [MyCPU T5 SoC](5-soc/) now shares a memory port between CPU data accesses an
 
 For example, a 16-beat read starting at `0x1000` with four bytes per beat transfers 64 bytes. A four-beat limit produces four requests at `0x1000`, `0x1010`, `0x1020` and `0x1030`. The DMA must still receive 16 ordered beats with a single final `RLAST`. Smaller fragments allow more frequent arbitration but may reduce throughput.
 
-The next comparison will evaluate fixed and adaptive fragment sizes against V0 and V1 using CPU request latency, deadline misses and DMA write throughput.
+The [model report](docs/qos/task2-results.md) compares fixed and adaptive fragments against V0 and V1 using task latency, deadline misses and combined DMA read/write throughput.
 
 ## Evidence so far
 
@@ -21,7 +21,7 @@ The next comparison will evaluate fixed and adaptive fragment sizes against V0 a
 | T5 baseline without DMA | Adding one RAM wait state increased cycle counts by 45.80% on average across 60 matched runs. Retired instruction counts were unchanged within each pair. | [Method](docs/qos/baseline.md) · [Wait 0](results/qos/b0-bench-w0.csv) · [Wait 1](results/qos/b0-bench-w1.csv) |
 | Standalone AXI-RT budget counter | All 14 directed checks passed. With 8 bytes left, a 16-byte charge produced a raw value of 248 and asserted the spent flag. A simultaneous reload took priority over a charge. | [Testbench](reference/axi_rt/tb/tb_rt_counter.sv) · [Simulation log](results/qos/reference/counter.log) |
 | AXI-RT reference sweep (Task 1) | Checked 1,024 read and write cases. The 512 modifiable cases produced 1,140 fragments. For non-modifiable requests, the reference rejected some bursts that fit within the limit. | [Behavior and porting decisions](docs/qos/port.md) · [Traces](results/qos/ref/) |
-| Experiment grid (Task 2C) | Validated 43 parameter points covering 1,932 **planned** runs. | [Grid](docs/qos/grid.json) · [Validator](scripts/qos/grid.py) |
+| Experiment grid (Task 2C) | Validated 43 parameter points covering 1,932 model runs. | [Grid](docs/qos/grid.json) · [Validator](scripts/qos/grid.py) |
 | Python fragment selector (Task 2D) | An independent checker found zero mismatches across 276,480 regular decisions and 24 directed cases. | [Model](scripts/qos/model.py) · [Checker](scripts/qos/check_select.py) · [Directed cases](results/qos/model/select-directed.csv) |
 | SoC regression | 185 Scala tests passed. Each policy passed 25 programs, 17 golden-model replays and 101 ACT4 tests. Idle V1 matched B0 in all 12 checked fields for each of 120 cases. | [Test log excerpt](results/qos/task3/summary.log) · [Comparison](results/qos/task3/comparison.csv) |
 | Periodic CPU jobs | All 2,400 jobs completed. Idle runs missed 0 of 800 deadlines. Streaming runs missed 1,600 of 1,600 deadlines. | [12 cases](results/qos/task3/periodic-summary.csv) · [Workloads](docs/qos/programs.md) |
@@ -55,7 +55,14 @@ The audit checks the committed calibration without RTL simulation. The full run 
 
 ### Python model
 
-Use Python 3 to validate the grid, regenerate the decision tables and check them independently.
+Run the audit from a full Git checkout. The full mode also reproduces the predictions.
+
+```sh
+bash tools/qos/run_task2.sh audit
+SWEEP_JOBS=4 bash tools/qos/run_task2.sh full
+```
+
+To regenerate just the selector tables and check them independently, use Python 3.
 
 ```sh
 python3 scripts/qos/grid.py

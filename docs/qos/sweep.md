@@ -33,7 +33,7 @@ schedules while retaining every planned row.
 - V0 uses round robin. V1 prioritizes CPU in the window and caps consecutive
   CPU starts outside it. Both use unsplit DMA bursts.
 - V2 fixes the fragment limit at 1, 2, 4, 8 or 16 beats.
-- V2s models a software limit of 2 beats during protection and 16 otherwise.
+- V2s models a software limit of Bc beats during protection and 16 otherwise.
   Sample the limit separately for each original read and write burst.
   Schedule the timer A = H + 16(1+w) + G + L_isr cycles before the window,
   with lead adjustments of -8, 0 and +8. Assume writes take effect L_isr
@@ -47,6 +47,13 @@ schedules while retaining every planned row.
   These rules approximate admission and do not model full in-flight isolation.
 
 ## Reading results
+
+Task 2G corrected the earlier constant two-beat V2s limit to the largest
+legal size Bc for each point. The primary setting now uses four beats.
+The sweep summary below screens deadlines and uses writes only. See
+[the original prediction](prediction.md) for the combined beat metric
+and in-window task latency test used for ranking.
+
 
 A job misses if unfinished or if completion minus release exceeds the deadline
 derived from the idle trace. Eligibility requires FIT and zero misses at all

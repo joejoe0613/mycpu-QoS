@@ -37,6 +37,7 @@ def align(rows, p, polling=LOOP):
 
 @dataclass
 class Timeline:
+    task: bool = False
     begin: int = 0
     end: int = 0
     interrupts: int = 0
@@ -95,7 +96,9 @@ def firmware(trace, loop, log, polling=LOOP, phase=0):
                 yield from irq()
                 if log.end:
                     return
+            log.task = i >= base+26  # 64 table loads and 16 result stores
             t = yield t+gaps[i]
+            log.task = False
         if t+tail >= (log.interrupts+1)*P:
             log.preemptions += 1
             yield from irq()

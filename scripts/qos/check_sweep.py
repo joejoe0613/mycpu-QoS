@@ -48,7 +48,8 @@ def verify(rows, primary=False):
         if policy.startswith(("v2-", "v2q-")):
             check(bins[int(policy.split("-")[1])] == int(r["fragments"]), label)
         if policy == "v2s":
-            check(bins[2]+bins[16] == int(r["fragments"]), label)
+            bc = max(b for b in bins if exp["H"]+b*(1+exp["w"]) <= exp["LAT_MAX"])
+            check(all(not n or b in (bc, 16) for b, n in bins.items()), label)
         if policy in ("v0","v1"):
             check(bins[16] == int(r["fragments"]), label)
             ref = reference[point, policy, r["offset"]]

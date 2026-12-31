@@ -17,15 +17,22 @@ OUT = ROOT/"build/qos/sweep"
 select = lru_cache(maxsize=65536)(select_fragment)
 
 
-def timer_limit(t, length, lead, latency):
+def timer_limit(t, length, lead, latency, protected):
     # Earlier timer --> reduced limit, restore after the window. Both
     # stores experience the calibrated delay. Sample at original AR/AW.
-    return 2 if (t-latency) % P >= P-lead or (t-latency) % P < length else 16
+    return protected if (t-latency) % P >= P-lead or (t-latency) % P < length else 16
 
 
 def in_range(start, beats, h, lo, hi):
     """W beat zero at AW, then consecutive beats starting at AW+H+1."""
     return int(lo <= start < hi) + max(0, min(hi, start+h+beats)-max(lo, start+h+1))
+
+
+def read_in_range(start, beats, h, w, lo, hi):
+    """Count R transfers at start + H + k*(1+w), k=1..beats."""
+    def before(edge):
+        return max(0, min(beats, (edge-1-start-h)//(1+w)))
+    return before(hi)-before(lo)
 
 
 def engine(trace, policy, h, w, length, limit, guard, gap, offset, cap,
@@ -38,6 +45,7 @@ def engine(trace, policy, h, w, length, limit, guard, gap, offset, cap,
     cost = [service_time(i, h, w) for i in range(17)]
     fixed = int(policy.split("-")[1]) if "-" in policy else 16
     adaptive, timer = policy == "v3", policy == "v2s"
+    protected = select(0, 16, 16, h, w, limit, 0) if timer else 0
     strict = adaptive or policy.startswith("v2q-")
     rr = policy == "v0"
     ready = offset+4
@@ -47,6 +55,9 @@ def engine(trace, policy, h, w, length, limit, guard, gap, offset, cap,
     bound = fixed
     reload_at = 0
     wait = worst = max_in = written = fragments = 0
+    reads = 0
+    counts, maxima = [0, 0], [0, 0]
+    ram = []
     first = None
     hist = [0]*17
     while t < stop:
@@ -67,7 +78,7 @@ def engine(trace, policy, h, w, length, limit, guard, gap, offset, cap,
                     ready = t+length-phase_now if inside else reload_at
             else:
                 if timer and left == 16:
-                    bound = timer_limit(t, length, lead, latency)
+                    bound = timer_limit(t, length, lead, latency, protected)
                 b = min(bound, left)
                 if strict and credit < b:
                     b = 0
@@ -76,6 +87,11 @@ def engine(trace, policy, h, w, length, limit, guard, gap, offset, cap,
         if valid <= t and not (b and force):
             if log.begin and valid > log.begin:
                 delay = t-valid
+                ram.append(delay+cpu_time)
+                if log.task:
+                    side = int(valid % P >= length)
+                    counts[side] += 1
+                    maxima[side] = max(maxima[side], delay+cpu_time)
                 wait += delay
                 worst = max(worst, delay)
                 if valid % P < length:
@@ -103,6 +119,9 @@ def engine(trace, policy, h, w, length, limit, guard, gap, offset, cap,
                 hist[b] += 1
             if direction:
                 written += b if t >= log.begin and end < stop else in_range(t, b, h, log.begin, stop)
+            else:
+                reads += b if t >= log.begin and end < stop else read_in_range(
+                    t, b, h, w, log.begin, stop)
         if quota < 10**9:
             credits[direction] -= b
         left -= b
@@ -121,6 +140,11 @@ def engine(trace, policy, h, w, length, limit, guard, gap, offset, cap,
     return dict(first_ar_minus_E=first-P, cycles=log.end-log.begin,
                 completed=len(times), job_p99=times[(99*len(times)-1)//100],
                 job_max=times[-1], cpu_wait=wait, max_wait=worst, max_in_latency=max_in,
+                r_beats=reads, w_beats=written,
+                thr=f"{(reads+written)/(log.end-log.begin):.10f}",
+                task_in=counts[0], task_out=counts[1],
+                task_max_in=maxima[0] or "NA", task_max_out=maxima[1] or "NA",
+                ram_p99=sorted(ram)[(99*len(ram)-1)//100],
                 w_bytes=4*written, write_B_per_cycle=f"{4*written/(log.end-log.begin):.8f}",
                 fragments=fragments, **{f"b{n}": hist[n] for n in (1, 2, 4, 8, 16)},
                 times=times)
@@ -149,7 +173,7 @@ def key(r, c, initial):
     check(q == r["budget_w"] and r["P"] == P and r["WIN_START"] == 0, "unsupported grid")
     quota = 10**9 if q is None or policy in ("v0", "v1") else q//4
     loop = r["bg"] == "loop"
-    return (policy, r["H"], r["w"], r["WIN_LEN"], r["LAT_MAX"] if policy == "v3" else 0,
+    return (policy, r["H"], r["w"], r["WIN_LEN"], r["LAT_MAX"] if policy in ("v3", "v2s") else 0,
             r["G"] if policy == "v3" else 0, r["GAP"], offset, r["cpu_run_max"], quota,
             lead, c["L_isr"] if lead else 0, loop, initial if loop else 0)
 
