@@ -294,3 +294,58 @@ gtkwave build/qos/rt-counter/counter.vcd build/qos/rt-counter/counter.gtkw
 This compares one raw counter. Admission, isolation and per-direction
 wiring remain separate integration checks. The splitter comparison is
 covered by the Task 4D plan above.
+
+## Task 4C-1 — Fragment address control
+
+[FragSeqCtrl](../../5-soc/src/main/scala/mycpu/soc/qos/axirt/FragSeqCtrl.scala)
+is the shared address sequencer for the future FragSeq wrapper. It handles
+one original request and one outstanding fragment at a time. It has no
+R/W data path or B merger yet. Its tests inject retirement explicitly.
+
+| State | Stored information | Next action |
+|---|---|---|
+| idle | No outstanding work | Accept an original address and offer its first fragment on the same cycle if admitted |
+| pending | Saved metadata, cap and unissued beats | Wait for permission or hold an existing offer until accepted |
+| inflight | Active fragment metadata and next address | Wait for retire, then allow the next issue on that edge |
+
+- request.fire captures the direction, address and encoded limit once per
+  original burst. It can buffer a request before downstream admission.
+- candidate exposes the proposed size before admission. For cache bit 1
+  set, take min(unissued beats, lenLimit+1). Otherwise pass the original
+  whole. Widen before adding one so a limit of 15 becomes 16.
+- issue.fire represents one downstream AR or AW handshake. This alone
+  advances the byte address by four times the issued beats and charges the
+  matching direction. Once offered, VALID and payload survive changes in
+  admission and in the live limit. A stalled offer consumes no credit.
+- active describes the old owner even on a handoff edge. Drive retire only
+  on its accepted downstream RLAST or B. done marks the final retirement
+  of this original burst. It is independent of DMA descriptor completion.
+  A future wrapper must backpressure final retirement or buffer its response
+  when the upstream interface stalls.
+
+Run from the repository root with the pinned submodules initialized.
+
+```bash
+bash tools/qos/run_frag_ctrl.sh
+gtkwave build/qos/frag-ctrl/control.vcd build/qos/frag-ctrl/control.gtkw
+```
+
+The runner regenerates the 4A vectors and requires CSV comparison in addition
+to the Scala arithmetic checks. Running the Scala suite alone omits the CSV
+cross-check unless QOS_FRAG_PLAN is supplied. The four handoff pairs use
+synthetic retire pulses. Real channel timing is a later integration check.
+
+In the directed trace, sample issue_valid && issue_ready on rising edges.
+The limit changes from 3 to 0 after the read is accepted. The read retains
+its old cap. The next write uses the newly sampled one-beat cap.
+
+| Direction | Address | AxLEN | Charge bytes | Final fragment |
+|---|---|---:|---:|---|
+| R | 0x1000 | 3 | 16 | no |
+| R | 0x1010 | 3 | 16 | no |
+| R | 0x1020 | 1 | 8 | yes |
+| W | 0x2000 | 0 | 4 | no |
+| W | 0x2004 | 0 | 4 | yes |
+
+The third read fragment is delayed by admission. The write request is
+accepted on final read retirement even though its first AW offer stalls.
