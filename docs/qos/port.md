@@ -349,3 +349,29 @@ its old cap. The next write uses the newly sampled one-beat cap.
 
 The third read fragment is delayed by admission. The write request is
 accepted on final read retirement even though its first AW offer stalls.
+
+## Task 4C-2 — Read fragmentation and response forwarding
+
+Run `bash tools/qos/run_frag_read.sh` from the repository root. It runs
+the control and read suites and exports two views in `build/qos/frag-read`.
+This standalone FragSeq stage holds writes off. It does not change the SoC.
+
+The upstream AR handshake captures the original length and limit. An
+accepted downstream AR charges four bytes per beat. Only accepted R beats
+decrement the original remaining count. Forward data, ID and RRESP on each
+beat, including errors. Retire a fragment on downstream RVALID && RREADY
+&& RLAST. The upstream last flag stays asserted while the final beat stalls.
+Done requires the final transfer. If a new original AR arrives on that edge,
+its length initializes the next count while the old count drives RLAST.
+
+- In `read.vcd`, the ten-beat request keeps its four-beat cap after the
+  live limit changes. AR addresses 0x1000, 0x1010 and 0x1020 have lengths
+  3, 3 and 1. The next AR transfers on beats 4 and 8. Only beat 10 has
+  upstream RLAST. The three charges are 16, 16 and 8 bytes.
+- In `stall.vcd`, the first AR remains stable after admission is withdrawn.
+  Beat 2 stalls for three cycles and beat 4 stalls for two. Beats 1 and 4
+  carry SLVERR. Count a transfer only when VALID and READY are both high.
+
+The read sweep ends at the top of the 32-bit address space. It covers both
+cache choices, 16 lengths and 16 caps, yielding 512 requests, 826 accepted
+downstream addresses and 4352 data transfers. Non-modifiable reads stay whole.

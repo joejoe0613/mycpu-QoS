@@ -32,3 +32,11 @@ claudedocs/
 # Scala Metals and local VS Code settings
 /.metals/
 /.vscode/settings.json
+
+# Local Scala and Metals development files
+.metals/
+.scala-build/
+.bloop/
+.bsp/
+.vscode/settings.json
+**/.vscode/settings.json
