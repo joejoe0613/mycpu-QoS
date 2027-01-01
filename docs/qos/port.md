@@ -298,7 +298,7 @@ covered by the Task 4D plan above.
 ## Task 4C-1 — Fragment address control
 
 [FragSeqCtrl](../../5-soc/src/main/scala/mycpu/soc/qos/axirt/FragSeqCtrl.scala)
-is the shared address sequencer for the future FragSeq wrapper. It handles
+is the shared address sequencer for the FragSeq wrapper. It handles
 one original request and one outstanding fragment at a time. It has no
 R/W data path or B merger yet. Its tests inject retirement explicitly.
 
@@ -320,7 +320,7 @@ R/W data path or B merger yet. Its tests inject retirement explicitly.
 - active describes the old owner even on a handoff edge. Drive retire only
   on its accepted downstream RLAST or B. done marks the final retirement
   of this original burst. It is independent of DMA descriptor completion.
-  A future wrapper must backpressure final retirement or buffer its response
+  FragSeq backpressures final retirement
   when the upstream interface stalls.
 
 Run from the repository root with the pinned submodules initialized.
@@ -354,7 +354,7 @@ accepted on final read retirement even though its first AW offer stalls.
 
 Run `bash tools/qos/run_frag_read.sh` from the repository root. It runs
 the control and read suites and exports two views in `build/qos/frag-read`.
-This standalone FragSeq stage holds writes off. It does not change the SoC.
+The original 4C-2 stage held writes off. This suite still drives only reads.
 
 The upstream AR handshake captures the original length and limit. An
 accepted downstream AR charges four bytes per beat. Only accepted R beats
@@ -375,3 +375,43 @@ its length initializes the next count while the old count drives RLAST.
 The read sweep ends at the top of the 32-bit address space. It covers both
 cache choices, 16 lengths and 16 caps, yielding 512 requests, 826 accepted
 downstream addresses and 4352 data transfers. Non-modifiable reads stay whole.
+
+## Task 4C-3 — Write fragmentation and response merging
+
+Run `bash tools/qos/run_frag_write.sh` from the repository root with the
+reference submodules initialized. This runs the control, read and write
+suites. The two GTKWave views live in `build/qos/frag-write`. The wrapper
+is tested in isolation. Counter and SoC wiring remain separate.
+
+FragSeq accepts one original address at a time. AW has priority if both
+addresses are offered. The sequencer saves the limit on acceptance.
+Downstream AW and W may transfer independently once the fragment has
+been admitted. A stalled AW remains offered even if admission changes.
+Charge exactly once at AW transfer, including when W finished first.
+
+The data path forwards WDATA and WSTRB and counts only W transfers.
+It compares the next count with the fragment length to generate WLAST.
+The source checker independently verifies the original WLAST. After the
+fragment fills, W waits for its B response. On an accepted B the next
+fragment may start immediately with count zero.
+
+Intermediate B responses are consumed even with upstream BREADY low.
+For the OKAY/SLVERR subset, any SLVERR is sticky through the original
+write, including a failure on the final response. The final B is held
+by the downstream target until accepted upstream. Only this handshake
+sets done for the write and clears its accumulated error.
+
+### Directed traces
+
+Sample VALID and READY together at rising edges. Ignore payloads without VALID.
+
+| Trace | Expected observations |
+|---|---|
+| write | 10 words at 0x2000 split into 4, 4 and 2. AWLEN is 3, 3 and 1. Charges are 16, 16 and 8 bytes. Downstream WLAST transfers on beats 4, 8 and 10. Only the third B reaches the DMA. |
+| stall | The first fragment finishes W before AW. Its stalled WLAST stays high. SLVERR followed by OKAY produces one upstream SLVERR held for two stalled cycles before acceptance. |
+
+Other tests cover errors in each fragment, recovery on the next original,
+and W-to-W, W-to-R and R-to-W handoffs. The read suite covers R-to-R.
+The write sweep checks both cache choices, all 16 lengths and 16 caps
+at the top page boundary. It expects 512 originals, 826 fragment AW
+transfers and 4352 W transfers, including whole non-modifiable bursts.
