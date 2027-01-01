@@ -415,3 +415,41 @@ and W-to-W, W-to-R and R-to-W handoffs. The read suite covers R-to-R.
 The write sweep checks both cache choices, all 16 lengths and 16 caps
 at the top page boundary. It expects 512 originals, 826 fragment AW
 transfers and 4352 W transfers, including whole non-modifiable bursts.
+
+## Task 4C-4 — Fragmentation against QosRam
+
+Run `bash tools/qos/run_frag_ram.sh` with the reference submodules initialized.
+The runner checks the pinned dependencies, regenerates the 4A vectors and
+runs the control, read, write and RAM suites. It exports a measured
+`frag-ram.csv`, a test log and two GTKWave views under `build/qos/frag-ram/`.
+
+The test-only FragRamHarness connects FragSeq directly to the data port
+of an 8192-byte QosRam. Admission stays high. No counter, CPU arbiter or
+SoC is attached. A software word map applies the original byte strobes
+and checks every valid read beat, including stalled beats. On each original
+completion the next address must transfer on the same rising edge when
+another request is queued. The same rule holds between fragments.
+
+| Case | Memory | H | Wait | Check |
+|---|---|---:|---:|---|
+| copy | synchronous | 0 | 0 | Write and read ten words at 0xfd8 with a four-beat cap. The last word is at 0xffc. |
+| fault | synchronous | 2 | 1 | Reject one write fragment and one read fragment, stall both response channels, verify memory and retry. |
+| mask | combinational | 1 | 1 | Apply all 16 WSTRB masks, write with cap 3 and read with cap 5. Check guards at 0xfbc and 0x1000 and all four direction changes. |
+| sweep | synchronous | 0 | 0 | Write and read every length and limit from 1 to 16 for cache 2 and 0, ending exactly at the page boundary. |
+
+In the fault case only, the harness overrides SIZE to 1 at address 0xff0
+after the FragSeq protocol monitor. The RAM subset assertion is disabled
+for this case so QosRam can handle unsupported requests. Its handshake
+and LAST monitors remain enabled. The RAM returns SLVERR and suppresses
+the failing stores. The next fragment at 0xff8 succeeds. A clean read
+checks both untouched and updated words before a fresh write and read.
+No original request crosses 4 KiB.
+
+In the CSV, AW and AR count accepted fragment addresses. B counts RAM
+responses. Charge bytes include reads, writes and rejected transfers at
+the address handshake, regardless of WSTRB. Handoffs count original
+transactions sharing the previous completion edge. W stalls include
+waiting for an intermediate B. The error columns count accepted RAM
+B responses and R beats with SLVERR. The copy and fault views use
+Fire and Last pulses for downstream transfers. For upstream signals
+sample VALID and READY together.
