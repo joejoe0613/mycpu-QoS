@@ -453,3 +453,92 @@ waiting for an intermediate B. The error columns count accepted RAM
 B responses and R beats with SLVERR. The copy and fault views use
 Fire and Last pulses for downstream transfers. For upstream signals
 sample VALID and READY together.
+
+## Task 4D — DMA budget admission and differential checks
+
+[BudgetGate](../../5-soc/src/main/scala/mycpu/soc/qos/axirt/BudgetGate.scala)
+wraps FragSeq. Connect its upstream AXI port to the DMA and its downstream
+port to the V1 arbiter in the SoC integration step. This stage keeps the
+existing SoC untouched. Supply the active PortSettings, mtime and LEN_LIMIT.
+The window enable and the two quota enables are independent.
+
+| Constructor | Policy | New fragment |
+|---|---|---|
+| `new BudgetGate(b)` | V2-b | Positive raw credit |
+| `new BudgetGate()` | V2s | Same, with a per-original limit sampled on first VALID |
+| `new BudgetGate(b, strict = true)` | V2q-b | Entire candidate fits the effective credit |
+
+Fixed caps are 1, 2, 4, 8 or 16 beats. A non-modifiable burst stays whole.
+An enabled zero quota blocks. A disabled direction bypasses its quota.
+A pending original can be accepted upstream while downstream admission
+waits. Only AR/AW transfers produce acceptedR/W and bytes. Debit flags
+indicate a counter update, not a W beat or a new DMA descriptor.
+
+### Accounting choices
+
+- V2 and V2s use one RtCounter per direction. Disabling resets that
+  direction. The first enabled edge loads its budget and P-1. Positive
+  credit permits a final oversized fragment. Borrow keeps spent asserted
+  even when the low bits wrap. On expiry, reload wins over a coincident
+  address (B3). After exhaustion, a new offer waits instead of repeating
+  the reference B4 extra handshake. These counters run in clock cycles.
+- V2q uses separate banks with the active power-of-two period and mtime
+  phase. Load on enable or entry to phase zero, then subtract a same-edge
+  address. Holding mtime at zero does not refill it repeatedly. Never
+  shrink a fixed fragment to spend a short remainder. A quota smaller
+  than the fragment can block it indefinitely.
+- The sequencer has a single reserved slot. Admission precedes both AW
+  and W. A promised offer survives budget changes. A stalled address is
+  charged in its acceptance period. If an active reconfiguration reduces
+  strict credit below an already promised amount, complete the transfer
+  and saturate the bank at zero. This exception can exceed the new quota.
+  Keep quota settings fixed during measurements. A spent bank does not
+  block remaining data or responses.
+
+### Reproduce
+
+Run from the repo root with the pinned submodules initialized.
+
+```bash
+bash tools/qos/run_budget.sh quick
+bash tools/qos/run_budget.sh full
+```
+
+Quick runs the two budget suites and one 1024-transaction grid. Full adds
+the 4B and 4C regressions and runs 10 seeds of 100000 original transactions.
+Both modes overwrite build/qos/budget outputs. Use the full run for evidence.
+The runner emits the V2s SystemVerilog and uses Verilator with assertions.
+A 4096-cycle timeout applies to each replay. The accepted payload and count
+checks are independent of timing.
+
+Each seed permutes all 1024 direction × cache × LEN × limit combinations
+before random sampling. The driver holds the limit through both replays.
+It varies address and W readiness independently, inserts R/B source delays
+and applies independent R/B backpressure. DMA W remains continuous. Both
+the pinned splitter and Chisel run against the same ordered data and
+fragment oracle. They can complete on different cycles. For cache 0 only,
+the reference splits above the cap and responds SLVERR below it. Chisel
+forwards whole in both cases. The checker reconstructs expected totals
+from the measured coverage and Task 1 support table. It compares accepted
+transfers. The separate stall tests check the Chisel WLAST hold behavior.
+
+Two pinned ax_rt_unit_counter instances consume exactly the Chisel address
+events with identical enable, byte, budget and period inputs. Each cycle
+checks period, balance, spent and debit eligibility. P is 256 and read/write
+quotas are 100/132 bytes. This compares the splitter and counters separately.
+The timing of an entire reference AXI-RT unit is outside this comparison.
+The cycle column includes both sequential replays and idle drain edges.
+Do not use it as a throughput measurement.
+
+- diff.csv records per-seed counts and distinguishes accepted and debited
+  address bytes. coverage.csv records hits per cell per seed.
+- ram.csv records accepted AR bytes for continuous four-beat reads on
+  synchronous QosRam with H=0, wait=0. Three 256-cycle periods use a
+  32-byte V2q-4 quota. The fourth disables read limiting. Each returned
+  word is checked. The measurement counts addresses, so the final R beat
+  at the next boundary is checked separately.
+- raw.vcd shows exact exhaustion and reload. strict.vcd shows a 16-byte
+  request waiting with 8 bytes left. write.vcd shows W before AW and a
+  quota change while the address is stalled. Open each with its matching
+  GTKWave file. The short raw trace uses P=8 for visibility. The register
+  interface still requires periods from 256 through 65536.

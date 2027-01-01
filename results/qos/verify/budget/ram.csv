@@ -1,0 +1,5 @@
+period,enabled,cycles,ar,accepted_bytes,blocked_cycles
+0,true,256,2,32,248
+1,true,256,2,32,248
+2,true,256,2,32,248
+3,false,256,64,1024,0
