@@ -7,7 +7,7 @@
 // with sim_config.h (the RAM base and size and the UART divider).
 //
 // Usage: Vsim +elf=<file> [+max-cycles=N] [+trace=<file.fst>] [+trace-start=N]
-//             [+mark-log=<file>] [+stamp=<text>] [+retire-log=<file>] [+uart-log=<file>]
+//             [+qos-counters=<file>] [+mark-log=<file>] [+stamp=<text>] [+retire-log=<file>] [+uart-log=<file>]
 //             [+uart-stdin]
 //             [+uart-rx-gap=BITS] [+uart-no-flow-control] [+ram-fill=WORD]
 //             [+vga-dump=N:<file.ppm>]... [+vga-exit-after-dump] [+vga-window]
@@ -204,6 +204,7 @@
 #include "obs.h"
 #include "phone.h"
 #include "sim_config.h"
+#include "qos.h"
 #include "uart.h"
 #include "verilated.h"
 #include "verilated_fst_c.h"
@@ -246,7 +247,7 @@ struct Options {
     std::string trace;
     uint64_t trace_start = 0;
     std::string stamp;
-    std::string mark_log;
+    std::string mark_log, qos_counters;
     std::string retire_log;
     std::string uart_log;
     bool uart_stdin = false;
@@ -333,6 +334,13 @@ bool parse_options(int argc, char **argv, Options *opt)
         } else if ((v = value_of(arg, "+retire-log")) != nullptr &&
                    *v != '\0') {
             opt->retire_log = v;
+        } else if ((v = value_of(arg, "+qos-counters")) != nullptr && *v != '\0') {
+#ifdef SIM_QOS_COUNTERS
+            opt->qos_counters = v;
+#else
+            std::fprintf(stderr, "sim: +qos-counters needs a QoS model\n");
+            return false;
+#endif
         } else if ((v = value_of(arg, "+mark-log")) != nullptr && *v != '\0') {
             opt->mark_log = v;
         } else if ((v = value_of(arg, "+uart-log")) != nullptr && *v != '\0') {
@@ -382,6 +390,21 @@ bool parse_options(int argc, char **argv, Options *opt)
         } else {
             std::fprintf(stderr, "sim: bad argument '%s'\n", arg);
             return false;
+        }
+    }
+    if (!opt->qos_counters.empty()) {
+        const auto &q = opt->qos_counters;
+        for (const auto *path : {&opt->elf, &opt->trace, &opt->mark_log, &opt->retire_log,
+                                 &opt->obs_trace, &opt->uart_log, &opt->phone_script}) {
+            if (path->empty())
+                continue;
+            std::error_code ec;
+            if (q == *path || std::filesystem::equivalent(q, *path, ec) ||
+                std::filesystem::absolute(q).lexically_normal() ==
+                    std::filesystem::absolute(*path).lexically_normal()) {
+                std::fprintf(stderr, "sim: +qos-counters needs a separate file\n");
+                return false;
+            }
         }
     }
     if (!opt->mark_log.empty() &&
@@ -571,6 +594,10 @@ private:
     VerilatedContext *context_;
     std::unique_ptr<Vsim> top_;
     std::unique_ptr<VerilatedFstC> trace_;
+    FILE *qos_file_ = nullptr;
+#ifdef SIM_QOS_TRACE
+    QosTrace qos_trace_;
+#endif
     FILE *marks_ = nullptr;
     FILE *log_ = nullptr;
     FILE *uart_log_ = nullptr;
@@ -605,6 +632,11 @@ private:
 
 bool Harness::open_outputs()
 {
+    if (!opt_.qos_counters.empty()) {
+        qos_file_ = open_output(opt_.qos_counters);
+        if (!qos_file_)
+            return false;
+    }
     if (!opt_.mark_log.empty()) {
         marks_ = open_output(opt_.mark_log);
         if (!marks_)
@@ -675,6 +707,7 @@ bool Harness::close_outputs()
 {
     bool written = true;
     const std::pair<FILE **, const std::string *> outputs[] = {
+        {&qos_file_, &opt_.qos_counters},
         {&marks_, &opt_.mark_log},
         {&log_, &opt_.retire_log}, {&uart_log_, &opt_.uart_log}};
     for (const auto &output : outputs) {
@@ -1125,6 +1158,29 @@ int Harness::run()
             return kExitAssert;
         retire();
         obs_.sample(*top_, cycle_);
+#ifdef SIM_QOS_TRACE
+        qos_trace_.sample(*top_, cycle_ + 1);
+#endif
+#ifdef SIM_QOS_COUNTERS
+        // Failed writes have no OKAY payload rate. Never publish a
+        // successful measurement for one, but allow unmeasured fault tests.
+        if (qos_file_ && top_->qosFault) {
+            std::fprintf(stderr, "sim: DMA error during QoS measurement\n");
+            return kExitAssert;
+        }
+        if (top_->io_mark && qos_file_) {
+            using U = unsigned long long;
+            std::fprintf(qos_file_,
+                         "mark cycle=%llu cpu_starts=%llu dma_starts=%llu forced=%llu "
+                         "cpu_wait=%llu dma_wait=%llu r_beats=%llu w_beats=%llu "
+                         "w_bytes=%llu b=%llu\n",
+                         U(cycle_ + 1), U(top_->qosSnapshot_cpuStarts),
+                         U(top_->qosSnapshot_dmaStarts), U(top_->qosSnapshot_forced),
+                         U(top_->qosSnapshot_cpuWait), U(top_->qosSnapshot_dmaWait),
+                         U(top_->qosSnapshot_readBeats), U(top_->qosSnapshot_writeBeats),
+                         U(top_->qosSnapshot_writeBytes), U(top_->qosSnapshot_responses));
+        }
+#endif
         if (top_->io_mark && marks_)
             std::fprintf(marks_, "mark cycle=%" PRIu64 " instret=%" PRIu64 "\n",
                          cycle_ + 1, instret_);

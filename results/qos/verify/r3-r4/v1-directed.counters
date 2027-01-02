@@ -1,0 +1,2 @@
+mark cycle=479516 cpu_starts=46854 dma_starts=2 forced=0 cpu_wait=0 dma_wait=0 r_beats=1 w_beats=1 w_bytes=4 b=1
+mark cycle=479818 cpu_starts=46855 dma_starts=18 forced=0 cpu_wait=0 dma_wait=0 r_beats=64 w_beats=64 w_bytes=256 b=9

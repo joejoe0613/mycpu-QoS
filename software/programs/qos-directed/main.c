@@ -89,17 +89,54 @@ int main(void)
     CHECK((target & 4095u) == 4088 && ((uintptr_t) &src[SRC] & 4095u) == 4080);
     CHECK(clear(QOS_DONE | QOS_ERR));
 
-    // An invalid command must leave both buffers intact and not signal DONE.
-    const uintptr_t bad[] = {target, target + 1, (uintptr_t) &src[SRC + 1]};
-    for (unsigned k = 0; k < 3; ++k) {
-        prepare(k);
-        program(k == 0 ? 0 : 1, 4, bad[k], 0);
+    // Volatile accesses force actual byte, halfword and word transactions.
+    static volatile union {
+        uint32_t w;
+        uint16_t h[2];
+        uint8_t b[4];
+    } lanes;
+    lanes.w = 0x44332211u;
+    for (unsigned i = 0; i < 4; ++i)
+        CHECK(lanes.b[i] == (i+1)*0x11u);
+    lanes.b[1] = 0xa5;
+    lanes.b[3] = 0x80;
+    CHECK(lanes.h[0] == 0xa511 && lanes.h[1] == 0x8033);
+    lanes.h[0] = 0xface;
+    lanes.h[1] = 0x7654;
+    CHECK(lanes.w == 0x7654faceu && lanes.b[2] == 0x54);
+    puts("PASS mixed widths");
+
+    // One invalid field at a time. Check both late-row range failures
+    // and cross-row overlap before any address reaches RAM.
+    const uintptr_t source = (uintptr_t) &src[SRC];
+    const struct {
+        const char *name;
+        unsigned offset, value;
+    } bad[] = {
+        {"zero-rows", QOS_REG_ROWS, 0},
+        {"zero-cols", QOS_REG_COLS, 0},
+        {"src-align", QOS_REG_SRC, source + 1},
+        {"dst-align", QOS_REG_DST, target + 2},
+        {"src-stride", QOS_REG_SRC_STRIDE, 17},
+        {"dst-stride", QOS_REG_DST_STRIDE, 18},
+        {"src-low", QOS_REG_SRC, 0x7ffffffc},
+        {"dst-low", QOS_REG_DST, 0x7ffffffc},
+        {"src-high", QOS_REG_SRC, 0x803ffff0},
+        {"dst-high", QOS_REG_DST, 0x803ffff0},
+        {"src-wrap", QOS_REG_SRC_STRIDE, 0xfffffffc},
+        {"dst-wrap", QOS_REG_DST_STRIDE, 0xfffffffc},
+        {"overlap", QOS_REG_DST, source + 4},
+        {"cross-row", QOS_REG_DST, source + SS * 4},
+    };
+    prepare(0);
+    for (unsigned k = 0; k < sizeof bad / sizeof bad[0]; ++k) {
+        program(2, 4, target, 0);
+        qos_write(bad[k].offset, bad[k].value);
         qos_write(QOS_REG_CTRL, QOS_START | QOS_IRQ_ENABLE);
         CHECK(wait_status(QOS_ERR) && !meip());
-        CHECK(verify(0, 0, k));
+        CHECK(verify(0, 0, 0));
         CHECK(clear(QOS_ERR));
-        static const char *const reason[] = {"zero-rows", "unaligned", "overlap"};
-        printf("PASS reject %s\n", reason[k]);
+        printf("PASS reject %s\n", bad[k].name);
     }
 
     // Recovery, sticky completion and selective W1C with IRQ enabled.
@@ -117,6 +154,11 @@ int main(void)
     // software overhead and does not represent pure AXI transfer latency.
     prepare(4);
     program(3, 21, target, 3);
+    qos_write(QOS_REG_WIN_PERIOD, 256);
+    qos_write(QOS_REG_WIN_LEN, 128);
+    qos_write(QOS_REG_QOS_CTRL, QOS_WIN_ENABLE | QOS_APPLY);
+    for (unsigned i = 0; i < 256 && qos_read(QOS_REG_QOS_STATUS) == QOS_PENDING; i++) {}
+    CHECK(qos_read(QOS_REG_QOS_STATUS) == QOS_ACTIVE);
     bench_mark_start();
     qos_write(QOS_REG_CTRL, QOS_START);
     int ok = wait_status(QOS_DONE);

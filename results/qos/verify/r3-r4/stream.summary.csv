@@ -1,0 +1,2 @@
+policy,dma,H,w,bg,periods,P,C,delta,idle_max,D,misses,worst_slack,exit,completed,response_p99,response_max,bg_steps,verified_bytes,launch_sample_offset
+v1,stream,0,0,wfi,200,4096,819209,9,565,847,200,-971,0,200,1802,1818,0,65536,8

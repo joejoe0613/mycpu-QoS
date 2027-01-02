@@ -1,6 +1,18 @@
+PASS mixed widths
 PASS reject zero-rows
-PASS reject unaligned
+PASS reject zero-cols
+PASS reject src-align
+PASS reject dst-align
+PASS reject src-stride
+PASS reject dst-stride
+PASS reject src-low
+PASS reject dst-low
+PASS reject src-high
+PASS reject dst-high
+PASS reject src-wrap
+PASS reject dst-wrap
 PASS reject overlap
+PASS reject cross-row
 PASS restart irq w1c
 PASS strided 63 words
 PASS repeat busy-start stop

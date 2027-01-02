@@ -61,7 +61,7 @@ BOOTCAMP_DIR ?= externals/chisel-bootcamp
 SIM_BOOTCAMP := $(if $(filter /%,$(BOOTCAMP_DIR)),$(BOOTCAMP_DIR),$(SIM_ROOT)/$(BOOTCAMP_DIR))
 
 SIM_SRCS := $(SIM_DIR)/main.cpp $(SIM_DIR)/elf.cpp $(SIM_DIR)/obs.cpp $(SIM_DIR)/uart.cpp $(SIM_DIR)/vga.cpp $(SIM_DIR)/phone.cpp
-SIM_HDRS := $(SIM_DIR)/elf.h $(SIM_DIR)/obs.h $(SIM_DIR)/uart.h $(SIM_DIR)/vga.h $(SIM_DIR)/phone.h
+SIM_HDRS := $(SIM_DIR)/qos.h $(SIM_DIR)/elf.h $(SIM_DIR)/obs.h $(SIM_DIR)/uart.h $(SIM_DIR)/vga.h $(SIM_DIR)/phone.h
 
 # What every elaboration reads besides the task's own sources.
 SIM_SCALA_DEPS := $(SIM_ROOT)/build.sbt \

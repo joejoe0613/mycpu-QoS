@@ -211,11 +211,15 @@ class Soc(val config: SocConfig) extends SimTop {
       }
     }
     if (config.qosCounters || config.qosPhase) QosCounters.report(port, simctrl.io.mark)
+    // Independent of the optional legacy region reporter and detailed log.
+    val qosFault = IO(Output(Bool()))
+    val dma = port.io.dma
+    qosFault := (dma.r.fire && dma.r.bits.resp =/= 0.U) || (dma.b.fire && dma.b.bits.resp =/= 0.U)
+    val qosSnapshot = IO(Output(new qos.QosTotals))
+    qosSnapshot := QosCounters.attach(port, simctrl.io.mark, cumulative = true).io.totals
     if (config.qosLog) {
-      when(port.io.cpuStart || port.io.dmaStart) {
-        printf(p"QOS time=${clint.io.time} cpu=${port.io.cpuStart} dma=${port.io.dmaStart} " +
-          p"window=${regs.io.inWindow} forced=${port.io.forced}\n")
-      }
+      val qtrace = IO(Output(new qos.QosTrace))
+      qtrace.observe(d_master.io.axi, port, clint.io.time, regs.io.busy)
     }
   }
 
@@ -440,6 +444,12 @@ object Emit {
 
   def main(args: Array[String]): Unit = {
     val (dir, params) = parse(args).getOrElse(usage())
-    TopGen.emit(new Soc(config(params)), dir)
+    val cfg = config(params)
+    TopGen.emit(new Soc(cfg), dir)
+    if (cfg.qos != "base") {
+      val flags = "#define SIM_QOS_COUNTERS 1\n" +
+        (if (cfg.qosLog) "#define SIM_QOS_TRACE 1\n" else "")
+      Files.writeString(Paths.get(dir, "sim_config.h"), flags, java.nio.file.StandardOpenOption.APPEND)
+    }
   }
 }

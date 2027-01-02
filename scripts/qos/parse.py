@@ -1,4 +1,4 @@
-"""Validate idle or DMA-loaded periodic traces and export one row per release."""
+"""Parse periodic firmware output, hardware snapshots and QoS transaction logs."""
 import argparse
 import csv
 from pathlib import Path
@@ -102,15 +102,139 @@ def parse(stem, policy, h=0, bg="wfi", calibration=None, *, phase=False, w=0):
           f"D={d} misses={misses} worst_slack={worst} response_p99={p99} max={maximum}")
 
 
+# Cumulative hardware snapshots. Each interval excludes its opening edge.
+FIELDS = "cycle cpu_starts dma_starts forced cpu_wait dma_wait r_beats w_beats w_bytes b".split()
+
+
+def snapshots(stem, retire=None):
+    from copy_oracle import require
+    raw = Path(str(stem)+".counters").read_text().splitlines()
+    fmt = "mark " + " ".join(k+r"=(\d+)" for k in FIELDS)
+    values = [match(fmt, line) for line in raw]
+    marks = Path(str(stem)+".marks").read_text().splitlines()
+    require(len(values) > 0 and len(values) % 2 == 0 and len(marks) == len(values)+1,
+            "need exactly two snapshots per region")
+    end, _ = match(r"end cycles=(\d+) instret=(\d+) exit=0", marks.pop())
+    cycles = [match(r"mark cycle=(\d+) instret=(\d+)", m)[0] for m in marks]
+    require(cycles == [r[0] for r in values] and end > cycles[-1], "MARK timestamp mismatch")
+    if retire:
+        with Path(retire).open() as f:
+            require([s.rstrip() for s in f if s.startswith("mark ")] == marks, "retire MARK mismatch")
+    for a, b in zip(values, values[1:]):
+        require(a[0] < b[0] and all(x <= y for x, y in zip(a, b)), "counter regression")
+    return [dict(begin=a[0], end=b[0], **dict(zip(FIELDS, (y-x for x, y in zip(a, b)))))
+            for a, b in zip(values[::2], values[1::2])]
+
+
+def audit(stem, workload, retire=None):
+    from copy_oracle import Oracle, require, BASE, END
+    target = Path(str(stem)+".audit.csv")
+    target.unlink(missing_ok=True)
+    rows = snapshots(stem, retire)
+    oracle = Oracle()
+    observed = [dict.fromkeys(FIELDS[1:], 0) for _ in rows]
+    window = edges = events = last = edge = 0
+    for line in trace_lines(stem):
+        words = line.split()
+        if words[1] == "edge":
+            _, _, stamp, tick, state = words
+            require(int(state) == 1-window and int(stamp) >= last, "bad edge")
+            window, last = int(state), int(stamp)
+            edge = last
+            edges += 1
+            continue
+        _, kind, first, accepted, response, op, address, *parts = words
+        issue, grant, done, addr = map(int, (first, accepted, response, address))
+        require(kind in ("cpu", "dma") and op in ("R", "W") and
+                0 < issue <= grant <= done and done >= last, "bad transaction")
+        last = done
+        events += 1
+        if kind == "cpu":
+            data, mask, inside, busy = map(int, parts)
+            require(issue < edge or inside == window, "CPU window mismatch")
+            oracle.cpu(op, addr, data, mask, busy, grant)
+            if not BASE <= addr < END:
+                continue
+        else:
+            require(len(parts) == 4, "malformed DMA record")
+            count, inside, forced = map(int, parts[:3])
+            require(issue < edge or inside == window, "DMA window mismatch")
+            payload = [tuple(map(int, p.split(":"))) for p in parts[3].split(",")]
+            times = [t for t, _, _ in payload]
+            require(len(times) == count and times == sorted(set(times))
+                    and grant <= times[0] <= times[-1] <= done
+                    and (times[-1] == done if op == "R" else times[0] == grant),
+                    "bad beat timing")
+            oracle.fragment(op, addr, payload, issue)
+        for r, sums in zip(rows, observed):
+            lo, hi = r["begin"], r["end"]
+            if issue > hi or done <= lo:
+                continue
+            # Both masters hold VALID until accepted. Intersect [issue, grant)
+            # with the snapshot interval, even when a request spans a MARK.
+            sums[kind+"_wait"] += max(0, min(grant, hi+1)-max(issue, lo+1))
+            sums[kind+"_starts"] += int(lo < grant <= hi)
+            if kind == "dma":
+                sums["forced"] += forced * int(lo < grant <= hi)
+                sums["b"] += int(op == "W" and lo < done <= hi)
+                for t, _, mask in payload:
+                    if lo < t <= hi:
+                        sums[op.lower()+"_beats"] += 1
+                        if op == "W":
+                            sums["w_bytes"] += bin(mask).count("1")
+    oracle.finish()
+    require(not oracle.unread, f"{len(oracle.unread)} DMA words without readback")
+    require(events > 0, "no transaction log")
+    require(len(rows) == (2 if workload == "gemm" else 1), "unexpected region count")
+    if workload == "directed":
+        require(oracle.rejected == 14 and oracle.jobs == 3 and oracle.copies >= 4
+                and edges >= 2 and oracle.readbacks >= 80, "incomplete directed coverage")
+    if workload == "gemm":
+        require(oracle.jobs == 288 and oracle.readbacks >= 8192, "incomplete GEMM")
+    if workload == "stream":
+        require(oracle.jobs == 1 and oracle.readbacks >= 16384 and edges, "incomplete stream")
+    if workload == "idle":
+        require(not oracle.jobs and not edges, "unexpected idle DMA or window")
+    for r, sums in zip(rows, observed):
+        for field, n in sums.items():
+            require(r[field] == n, f"{field}: hardware={r[field]} trace={n}")
+        r["thr"] = (r["r_beats"]+r["w_beats"])/r["cycle"]
+    write(target, rows)
+    print(f"PASS {stem.name} regions={len(rows)} jobs={oracle.jobs} rejects={oracle.rejected} "
+          f"copies={oracle.copies} readbacks={oracle.readbacks} edges={edges} counters=match")
+
+
+def trace_lines(stem):
+    with Path(str(stem)+".stderr").open() as f:
+        for line in f:
+            if line.startswith("qos "):
+                yield line
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("stem", type=Path)
-    p.add_argument("--policy", required=True, choices=("v0", "v1"))
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--snapshots", action="store_true", help="check MARKs without a detailed trace")
+    mode.add_argument("--audit", choices=("directed", "idle", "stream", "gemm"))
+    p.add_argument("--retire", type=Path)
+    p.add_argument("--policy", choices=("v0", "v1"))
     p.add_argument("--h", type=int, choices=(0, 2), default=0)
     p.add_argument("--bg", choices=("wfi", "loop"), default="wfi")
     p.add_argument("--calibration", type=Path, help="idle summary for the same model")
     args = p.parse_args()
     try:
-        parse(args.stem, args.policy, args.h, args.bg, args.calibration)
-    except (OSError, ValueError) as e:
+        if args.snapshots:
+            out = Path(str(args.stem)+".delta.csv")
+            out.unlink(missing_ok=True)
+            regions = snapshots(args.stem, args.retire)
+            write(out, regions)
+            print(f"PASS {args.stem.name} snapshots={2*len(regions)}")
+        elif args.audit:
+            audit(args.stem, args.audit, args.retire)
+        elif args.policy:
+            parse(args.stem, args.policy, args.h, args.bg, args.calibration)
+        else:
+            p.error("supply --policy, --snapshots or --audit")
+    except (OSError, ValueError, IndexError) as e:
         p.exit(1, f"FAIL {e}\n")

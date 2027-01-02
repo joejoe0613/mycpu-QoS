@@ -12,7 +12,7 @@ class QosTotals extends Bundle {
 /** The opening MARK clears history. The closing MARK includes this edge's
   * transfers. A burst can cross either boundary, so count handshakes directly.
   */
-class QosCounters extends Module {
+class QosCounters(freeRunning: Boolean = false) extends Module {
   val io = IO(new Bundle {
     val mark, cpuStart, dmaStart, forced, cpuWait, dmaWait = Input(Bool())
     val rFire, wFire, bFire = Input(Bool())
@@ -33,20 +33,28 @@ class QosCounters extends Module {
   next.writeBeats := totals.writeBeats + io.wFire
   next.writeBytes := totals.writeBytes + Mux(io.wFire, PopCount(io.strb), 0.U)
   next.responses := totals.responses + io.bFire
-  when(io.mark) { active := !active }
-  when(active) {
+  // A cumulative snapshot includes the current edge. Subtracting two
+  // snapshots therefore measures exactly (opening MARK, closing MARK].
+  if (freeRunning) {
     totals := next
-  }.elsewhen(io.mark) {
-    totals := 0.U.asTypeOf(new QosTotals)
+    io.valid := io.mark
+    io.totals := next
+  } else {
+    when(io.mark) { active := !active }
+    when(active) {
+      totals := next
+    }.elsewhen(io.mark) {
+      totals := 0.U.asTypeOf(new QosTotals)
+    }
+    io.valid := active && io.mark
+    io.totals := Mux(io.valid, next, totals)
   }
-  io.valid := active && io.mark
-  io.totals := Mux(io.valid, next, totals)
 }
 
 object QosCounters {
   /** Passive taps only. A write may have skewed AW and W acceptance. */
-  def attach(port: QosPort, mark: Bool): QosCounters = {
-    val mon = Module(new QosCounters)
+  def attach(port: QosPort, mark: Bool, cumulative: Boolean = false): QosCounters = {
+    val mon = Module(new QosCounters(cumulative))
     val p = port.io
     val c = p.cpu
     val d = p.dma

@@ -1,0 +1,4 @@
+mark cycle=307798 cpu_starts=34880 dma_starts=0 forced=0 cpu_wait=0 dma_wait=0 r_beats=0 w_beats=0 w_bytes=0 b=0
+mark cycle=6180075 cpu_starts=587996 dma_starts=4608 forced=0 cpu_wait=0 dma_wait=0 r_beats=36864 w_beats=36864 w_bytes=147456 b=2304
+mark cycle=18601900 cpu_starts=1754385 dma_starts=4608 forced=0 cpu_wait=0 dma_wait=0 r_beats=36864 w_beats=36864 w_bytes=147456 b=2304
+mark cycle=24450257 cpu_starts=2307645 dma_starts=9216 forced=0 cpu_wait=30912 dma_wait=0 r_beats=73728 w_beats=73728 w_bytes=294912 b=4608

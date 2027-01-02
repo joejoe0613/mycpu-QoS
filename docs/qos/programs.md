@@ -134,7 +134,7 @@ V0 and V1. The optional argument `all` selects all 12 points. Keep the
 3G-3B build tree. The checker requires byte-identical MARK and firmware
 logs after removing one QOS_COUNTS line. It writes counters.csv under
 build/qos/counters. All times are cycles. QOS_LOG=2 selects a separate
-counter model. Modes 0 and 1 retain disabled and grant logging respectively.
+counter model. Mode 0 omits the trace. Mode 1 records CPU, DMA and window events (see [MARK](marks.md#hardware-snapshots)).
 No firmware or MMIO changes are needed.
 
 The 64-bit counters measure (opening MARK, closing MARK], including events

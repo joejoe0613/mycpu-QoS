@@ -1,31 +1,33 @@
-# Task 3G-2 | Directed DMA firmware
+# Directed DMA and transaction checks
 
-Run `bash tools/qos/run_directed.sh` from the repository root. It builds
-one RV32IM_Zicsr ELF for both Forward models with H=0, w=0, synchronous RAM
-and grant logging disabled. B0 has no DMA MMIO region. The explicit
-`qos-directed` target keeps this firmware out of the default software suite.
+From the repository root run `bash tools/qos/run_qos_audit.sh directed`.
+The test uses the Forward core with RV32IM_Zicsr, H=0, w=0, synchronous
+RAM, a 4 MiB RAM map and QOS_LOG=1. The same ELF runs on V0 and V1.
 
-The CPU polls STATUS with a finite limit. Machine interrupts stay masked.
-Reading mip.MEIP tests the pending level, without entering an ISR.
-
-| Case | Expected result |
+| Firmware case | Required observation |
 | --- | --- |
-| Zero rows, unaligned destination, overlapping rows | Each reports ERR only, both buffers unchanged, W1C clears ERR |
-| Restart after rejection | One word copied, DONE and MEIP survive an unrelated W1C, then clear together |
-| Three strided rows | 63 words copied, source, padding and guards preserved, no MEIP |
-| Repeat and busy START | DONE reappears after W1C, retrigger adds ERR, clearing ERR preserves DONE, STOP drains to idle |
+| Mixed widths | Byte and halfword loads and stores preserve the other lanes of a word. |
+| Invalid descriptors | Zero rows or columns, each misaligned address or stride, each low address, each late-row overflow or wrap, and two overlap cases give ERR and no DMA traffic. |
+| Restart | Copy one word, verify MEIP and selective W1C. |
+| Strided copy | Preserve source, padding and guards for three rows of 21 words. |
+| Repeat | Reject a busy START, observe two completions and drain STOP. |
 
-The strided test uses 21 words per row, source and destination strides of
-108 and 116 bytes, and a gap of three cycles. The first row starts 16 and
-8 bytes before the respective 4 KiB boundaries. The planner should split it
-into 2, 2, 16 and 1 words. Firmware checks the final image of both 1120-word
-buffers. It does not observe individual AXI bursts.
+Only the strided copy is inside the MARK pair. It includes launch and polling.
+Source and destination start 16 and 8 bytes before their page boundaries.
+The first row splits into 2, 2, 16 and 1 words, the next two into 16 and 5.
+Expect eight reads, eight writes, 63 beats per direction, 252 written bytes
+and eight B responses. The programmed window changes while the copy runs.
 
-Only the strided test has a MARK pair. Descriptor setup and buffer verification
-are outside it. The interval includes CPU launch and polling with the DMA IRQ
-disabled. Use the [MARK conventions](marks.md) to interpret the CSV.
-These correctness tests impose no equality or speedup requirement on V0/V1.
+The [software oracle](../../scripts/qos/copy_oracle.py) reconstructs
+descriptors from the CPU MMIO log. It snapshots words stored by the CPU
+before START, computes both page limits, and checks the ordered addresses,
+lengths, data and strobes of every DMA read and write. A rejected descriptor
+has no permitted transfers. A busy START cannot replace the running plan.
+The repeat workload may stop partway through a subsequent copy. Firmware
+checks guard words and memory after the engine stops. The oracle also checks
+CPU reads of DMA-written memory until the CPU overwrites it.
 
-Each successful model produces a .stdout, .stderr, .marks and .csv file under
-`build/qos/directed/`. The checker requires a successful exit, all six case
-lines in order, one complete MARK pair and a matching HPM report.
+The [parser](../../scripts/qos/parse.py) compares both MARK timestamps
+against the retire log and checks the hardware deltas against the trace.
+The [mutation tests](../../scripts/qos/test_audit.py) use temporary copies
+of the V1 logs. See [counter and trace formats](marks.md#hardware-snapshots).

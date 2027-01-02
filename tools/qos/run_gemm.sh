@@ -19,10 +19,11 @@ for p in v0 v1; do
     make "${args[@]}" verilator
     model=$(make -s --no-print-directory "${args[@]}" --eval='gemm-model: ; @echo $(OUT)/Vsim' gemm-model)
     rm -f "$out/$p.marks"
-    "$model" "+elf=$elf" +max-cycles=100000000 "+mark-log=$out/$p.marks" \
+    "$model" "+elf=$elf" +max-cycles=100000000 "+mark-log=$out/$p.marks" "+qos-counters=$out/$p.counters" \
         </dev/null >"$out/$p.stdout" 2>"$out/$p.stderr" || {
             tail "$out/$p.stdout" "$out/$p.stderr" >&2
             exit 1
         }
+    python3 -B scripts/qos/parse.py "$out/$p" --snapshots
 done
 python3 -B tools/qos/check_gemm.py

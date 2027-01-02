@@ -14,10 +14,11 @@ for policy in v0 v1; do
     model=$(make -s --no-print-directory "${args[@]}" --eval='qos-model: ; @echo $(OUT)/Vsim' qos-model)
     stem="$out/$policy-idle"
     rm -f "$stem.marks" "$stem.jobs.csv" "$stem.summary.csv"
-    "$model" "+elf=$elf" +max-cycles=8192000 "+mark-log=$stem.marks" \
+    "$model" "+elf=$elf" +max-cycles=8192000 "+mark-log=$stem.marks" "+qos-counters=$stem.counters" \
         </dev/null >"$stem.stdout" 2>"$stem.stderr" || {
         tail "$stem.stdout" "$stem.stderr" >&2
         exit 1
     }
+    python3 -B scripts/qos/parse.py "$stem" --snapshots
     python3 scripts/qos/parse.py "$stem" --policy "$policy"
 done
