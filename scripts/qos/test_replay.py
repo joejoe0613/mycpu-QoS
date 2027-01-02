@@ -2,16 +2,17 @@
 import unittest
 import json
 
+from task2_inputs import frozen
 from replay import GRID, REF, compare, profile, read, replay, simulate
 
 
 class Replay(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.rows = [r for r in read(REF/"cpu-profile.csv") if (r["H"], r["w"]) == ("2", "0")]
+        cls.rows = [r for r in read(frozen()/"cpu-profile.csv") if (r["H"], r["w"]) == ("2", "0")]
         cls.trace = profile(cls.rows, 2, 0)
-        cls.cfg = json.loads((GRID.parent/"calibration.json").read_text())["points"]["h2-win2048-lat6"]
-        cls.boundary = next(r for r in read(REF/"phase.csv") if r["point"] == "h2-win2048-lat6"
+        cls.cfg = json.loads((frozen()/"calibration.json").read_text())["points"]["h2-win2048-lat6"]
+        cls.boundary = next(r for r in read(frozen()/"phase.csv") if r["point"] == "h2-win2048-lat6"
                             and r["policy"] == "v1" and r["offset"] == "4091")
 
     def test_handoff(self):

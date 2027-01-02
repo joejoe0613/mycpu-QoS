@@ -14,7 +14,7 @@ from access import profile
 from counters import decode
 from cross_validate import check_dma
 from grid import GRID, ROOT, points, validate
-from parse import N, P, parse, write
+from parse import N, P, parse, snapshots, write
 
 OUT = ROOT/"build/qos/phase"
 
@@ -104,6 +104,13 @@ def capture(stem, cmd, elf, args):
         profile(stem, obs, elf)
 
 
+def check_marks(stem, hw):
+    snapshot, = snapshots(stem)
+    for key in snapshot.keys() - {"begin", "end"}:
+        field = "cycles" if key == "cycle" else key
+        require(snapshot[key] == hw[field], f"{stem}: MARK mismatch {field}")
+
+
 def measure(folder, p, policy, offset=None, idle=0, collect=False):
     h, w = p["H"], p["w"]
     stem = folder/(policy+"-idle-wfi" if offset is None else f"{policy}-stream-{offset}")
@@ -112,7 +119,10 @@ def measure(folder, p, policy, offset=None, idle=0, collect=False):
     elf, args = firmware(p, offset, idle)
     cmd = [exe, f"+elf={elf}", "+max-cycles=8192000"]
     marks = stem.with_suffix(".marks")
-    result = sp.run(cmd+[f"+mark-log={marks}"], stdin=sp.DEVNULL, capture_output=True)
+    counters = stem.with_suffix(".counters")
+    for path in (marks, counters):
+        path.unlink(missing_ok=True)
+    result = sp.run(cmd+[f"+mark-log={marks}", f"+qos-counters={counters}"], stdin=sp.DEVNULL, capture_output=True)
     stem.with_suffix(".raw").write_bytes(result.stdout)
     stem.with_suffix(".stderr").write_bytes(result.stderr)
     require(result.returncode == 0, f"{stem}: simulator exit {result.returncode}, inspect .raw/.stderr")
@@ -126,6 +136,7 @@ def measure(folder, p, policy, offset=None, idle=0, collect=False):
     with redirect_stdout(StringIO()):
         parse(stem, policy, h, p["bg"] if idle else "wfi", cal, phase=True, w=w)
         hw = decode(stem, marks.read_bytes(), reports[0])
+    check_marks(stem, hw)
     check_dma(hw)
     with stem.with_suffix(".summary.csv").open() as f:
         s, = csv.DictReader(f)
@@ -177,12 +188,12 @@ def calibrate(folder, p, g, collect):
     return list(idle.values()) + streams + other, info
 
 
-def run(full):
+def run(full, *, sample=calibrate, destination=None):
     g = json.loads(GRID.read_text())
     validate(g)
     work = [(k,p) for k,p in points(g) if full or p == g["primary"]]
     require(len(work) == (43 if full else 1), "grid changed")
-    output = OUT/("all" if full else "primary")
+    output = destination or OUT/("all" if full else "primary")
     output.mkdir(parents=True, exist_ok=True)
     target = output/"calibration.json"
     summary = output/"phase.csv"
@@ -193,11 +204,12 @@ def run(full):
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         with (Path(tmp)/cpu.name).open("w", newline="") as f:
             writer = csv.writer(f, lineterminator="\n")
-            writer.writerow(["H","w","index","job","kind","op","issue_from_mark","gap","latency"])
+            writer.writerow(["H","w","index","job","kind","op","issue_from_mark","gap","latency",
+                             "idle_job_cycles","D"])
             for name,p in work:
                 key = p["H"],p["w"]
                 folder = output/name
-                result, data[name] = calibrate(folder, p, g, key not in profiles)
+                result, data[name] = sample(folder, p, g, key not in profiles)
                 rows.extend(result)
                 if key not in profiles:
                     profiles.add(key)
@@ -205,7 +217,8 @@ def run(full):
                     with (folder/"v1-idle-wfi.access.csv").open() as src:
                         for j,r in enumerate(csv.DictReader(src)):
                             writer.writerow([*key,j,r["job"],r["kind"],r["op"],int(r["issue"])-start,
-                                             r["gap"],r["latency"]])
+                                             r["gap"],r["latency"],data[name]["idle_job_cycles"],
+                                             3*data[name]["idle_job_cycles"]//2])
         (Path(tmp)/cpu.name).replace(cpu)
     write(summary, rows)
     target.write_text(json.dumps(dict(schema=1, full=full, points=data), indent=2)+"\n")

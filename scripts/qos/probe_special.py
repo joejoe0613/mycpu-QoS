@@ -3,6 +3,7 @@
 from collections import Counter
 import json
 
+from task2_inputs import frozen
 from check_regression import read
 from grid import GRID, check
 from parse import N, write
@@ -24,7 +25,7 @@ def main():
     target.mkdir(parents=True, exist_ok=True)
     summary = target/"first-load.csv"
     summary.unlink(missing_ok=True)
-    data = json.loads((GRID.parent/"calibration.json").read_text())["points"]["wait1"]
+    data = json.loads((frozen()/"calibration.json").read_text())["points"]["wait1"]
     folder = target/"wait1"
     folder.mkdir(exist_ok=True)
     settings = data["settings"]

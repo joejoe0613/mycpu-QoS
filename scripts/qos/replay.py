@@ -4,6 +4,7 @@ import json
 from collections import Counter, defaultdict
 from math import isfinite
 
+from task2_inputs import frozen
 from check_regression import REF, phase, read
 from contention import simulate
 from grid import GRID, ROOT, check
@@ -135,15 +136,15 @@ def run():
     folder.mkdir(parents=True, exist_ok=True)
     target = folder/"replay.csv"
     target.unlink(missing_ok=True)
-    phase()
+    phase(frozen())
     grid = json.loads(GRID.read_text())
-    configs = json.loads((ROOT/grid["calibration_file"]).read_text())["points"]
+    configs = json.loads((frozen()/"calibration.json").read_text())["points"]
     source = defaultdict(list)
-    for row in read(ROOT/grid["cpu_profile"]):
+    for row in read(frozen()/"cpu-profile.csv"):
         source[int(row["H"]), int(row["w"])].append(row)
     traces = {k: profile(v, *k) for k, v in source.items()}
     cache, records = {}, []
-    for row in read(REF/"phase.csv"):
+    for row in read(frozen()/"phase.csv"):
         cfg = configs[row["point"]]
         p = cfg["settings"]
         check(p["P"] == P and p["WIN_START"] == 0, "unsupported phase origin")

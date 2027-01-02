@@ -6,6 +6,7 @@ from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
 
+from task2_inputs import frozen
 from check_regression import REF, phase, read
 from grid import GRID, ROOT, check, validate
 from model import select_fragment, service_time
@@ -153,11 +154,11 @@ def engine(trace, policy, h, w, length, limit, guard, gap, offset, cap,
 def inputs():
     grid = json.loads(GRID.read_text())
     planned = validate(grid)
-    cfg = json.loads((ROOT/grid["calibration_file"]).read_text())["points"]
-    loop_rows = [r for r in read(REF/"phase.csv") if r["point"] == "loop"]
+    cfg = json.loads((frozen()/"calibration.json").read_text())["points"]
+    loop_rows = [r for r in read(frozen()/"phase.csv") if r["point"] == "loop"]
     initial = align(loop_rows, cfg["loop"]["settings"])
     data = defaultdict(list)
-    for r in read(ROOT/grid["cpu_profile"]):
+    for r in read(frozen()/"cpu-profile.csv"):
         data[int(r["H"]), int(r["w"])].append(r)
     traces = {key: profile(rows, *key) for key, rows in data.items()}
     return planned, cfg, initial, traces
@@ -247,7 +248,7 @@ if __name__ == "__main__":
     folder.mkdir(parents=True, exist_ok=True)
     for name in ("runs", "summary", "comparison", "sensitivity", "dma-only"):
         (folder/(name+".csv")).unlink(missing_ok=True)
-    phase()
+    phase(frozen())
     negative_control(folder)
     check(list(read(folder/"dma-only.csv")) == list(read(REF/"model/dma-only.csv")),
           "DMA-only controls changed")

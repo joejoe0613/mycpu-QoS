@@ -5,6 +5,7 @@ import json
 from statistics import mean
 from tempfile import TemporaryDirectory
 
+from task2_inputs import frozen
 from check_regression import read, REF, phase
 from check_sweep import verify, PRIMARY
 from grid import GRID, ROOT, check, points
@@ -113,9 +114,9 @@ def produce(rows, dest):
 
 
 def run(jobs, audit=False):
-    phase()
+    phase(frozen())
     grid = json.loads(GRID.read_text())
-    for r in read(REF/"cpu-profile.csv"):
+    for r in read(frozen()/"cpu-profile.csv"):
         check(bool(r["job"]) == (26 <= (int(r["index"])+9) % 109 < 106), "task layout")
     if audit:
         rows = [x for name, _ in points(grid) for x in read(MODEL/(name+".csv"))]

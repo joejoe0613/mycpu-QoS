@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 import json
 
+from task2_inputs import frozen
 from contention import simulate
 from grid import GRID, ROOT, check
 from parse import N, P, write
@@ -170,16 +171,16 @@ def run():
     for target in (output, detail, sensitivity):
         target.unlink(missing_ok=True)
     grid = json.loads(GRID.read_text())
-    configs = json.loads((ROOT/grid["calibration_file"]).read_text())["points"]
+    configs = json.loads((frozen()/"calibration.json").read_text())["points"]
     baseline = list(read(ROOT/"build/qos/replay/replay.csv"))
     check(baseline == list(read(REF/"model/replay.csv")), "2E-3 replay changed")
-    phase_rows = list(read(REF/"phase.csv"))
+    phase_rows = list(read(frozen()/"phase.csv"))
     check(len(baseline) == len(phase_rows) == 430, "incomplete input")
     settings = configs["loop"]["settings"]
     start = align([r for r in phase_rows if r["point"] == "loop"], settings)
     print(f"V1 loop calibration: initial phase {start} cycles")
     profiles = defaultdict(list)
-    for r in read(ROOT/grid["cpu_profile"]):
+    for r in read(frozen()/"cpu-profile.csv"):
         profiles[int(r["H"]), int(r["w"])].append(r)
     traces = {k: profile(v, *k) for k, v in profiles.items() if k[0] == 2}
     merged, diagnostics, variants = [], [], []

@@ -2,15 +2,16 @@
 import json
 import unittest
 
+from task2_inputs import frozen
 from special import (GRID, REF, align, evaluate, predict, profile, read, simulate)
 
 
 class Special(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.configs = json.loads((GRID.parent/"calibration.json").read_text())["points"]
-        cls.rows = list(read(REF/"phase.csv"))
-        cpu = [r for r in read(REF/"cpu-profile.csv") if r["H"] == "2"]
+        cls.configs = json.loads((frozen()/"calibration.json").read_text())["points"]
+        cls.rows = list(read(frozen()/"phase.csv"))
+        cpu = [r for r in read(frozen()/"cpu-profile.csv") if r["H"] == "2"]
         cls.trace = [profile([r for r in cpu if int(r["w"]) == w], 2, w) for w in (0, 1)]
 
     def test_dynamic_equivalence(self):

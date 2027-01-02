@@ -5,6 +5,7 @@ import json
 from collections import defaultdict
 from statistics import mean
 
+from task2_inputs import frozen
 from check_regression import REF, read
 from grid import GRID, ROOT, check, validate
 from parse import N, write
@@ -14,7 +15,7 @@ PRIMARY = "h2-win2048-lat6"
 
 def verify(rows, primary=False):
     grid = json.loads(GRID.read_text())
-    settings = json.loads((ROOT/grid["calibration_file"]).read_text())["points"]
+    settings = json.loads((frozen()/"calibration.json").read_text())["points"]
     expected = [r for r in validate(grid) if not primary or r["point"] == PRIMARY]
     reference = {(r["point"], r["policy"], r["offset"]): r
                  for r in read(REF/"model/replay-extended/replay.csv")}

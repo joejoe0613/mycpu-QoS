@@ -1,0 +1,16 @@
+{
+  "source": "87f6f21c12b1d26228efc88b12cbfcd01a6ccd15a0d0b675f9842628eb2743d3",
+  "compiler": "riscv-none-elf-gcc (xPack GNU RISC-V Embedded GCC x86_64) 15.2.0",
+  "verilator": "Verilator 5.046 2026-02-28 rev v5.046",
+  "commit": "c25550c0b5c438cdc26facbefcf95726d5375d44",
+  "baseline": "25a5d2bab7add828ae4de384e6733bce4ad7da20",
+  "samples": 86000,
+  "files": {
+    "calibration.json": "6927e3547700e749893be2a9061a482031682c92e9947c0d2a2182c68403f697",
+    "phase.csv": "b67051073f74e848c3a71f3899603fa7479357bbcc471230e3bc0017f4b20caf",
+    "cpu-profile.csv": "94c75d74f238cbc89defccefe604ccb0ff4bd07de2e55b838aeea1e6bc8c60e3",
+    "changes.csv": "79f9e0674d0e6446980400205c2cf3d4a7ace31079864fd8d0e62ca0ae1889e6",
+    "timing.csv": "01c0e9f79fe5c8218645f9a8ea59df2b34eef2ffe185a56cd27df32bbe46c569",
+    "boundary-search.csv": "8ffbe3f60f151a5bdb27849709f57a90cf1ba36cfb9546e9a95177e2db4c668e"
+  }
+}
