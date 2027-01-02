@@ -1,0 +1,6 @@
+case,cycles,cpu_starts,dma_starts,forced,r_beats,w_beats,b_responses,w_stalls
+handoff,71,0,6,0,33,33,3,0
+copy,104,0,10,0,40,40,5,0
+stop,156,0,6,0,33,33,3,4
+v0,14,6,2,0,4,4,1,1
+v1,32,24,2,2,4,4,1,8

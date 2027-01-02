@@ -8,8 +8,13 @@ from pathlib import Path
 seeds, count = map(int, sys.argv[1:])
 root = Path(__file__).resolve().parents[3]
 with (root/"results/qos/ref/support.csv").open() as f:
+    records = list(csv.DictReader(f))
     support = {(int(r["len"]), int(r["len_limit"])): (int(r["split"]), int(r["slverr"]))
-               for r in csv.DictReader(f)}
+               for r in records}
+if (len(records) != 256 or any(int(r["cache"]) != 0 for r in records)
+        or support != {(n, cap): (int(n > cap), int(n < cap))
+                       for n in range(16) for cap in range(16)}):
+    raise SystemExit("support.csv does not match the per-cell exception policy")
 expected = {seed: Counter() for seed in range(1, seeds+1)}
 seen = set()
 with open("coverage.tmp") as f:

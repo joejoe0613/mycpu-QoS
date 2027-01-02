@@ -177,14 +177,14 @@ class DmaIntegrationSpec extends AnyFlatSpec with ChiselSim {
       i.irq.expect(true.B)
       clear()
     }
-    def copy(src: Long, dst: Long, cols: Int, rows: Int, sizes: Seq[Int]): Unit = {
+    def copy(src: Long, dst: Long, cols: Int, rows: Int, sizes: Seq[Int], gap: Int = 2): Unit = {
       // The oracle maps individual words, independent of the burst planner.
       val mapping = (for (r <- 0 until rows; k <- 0 until cols)
         yield (dst+112*r+4*k) -> (src+96*r+4*k)).toMap
       val xs = (src-4L to src+96L*(rows-1)+cols*4L by 4L) ++
         (dst-4L to dst+112L*(rows-1)+cols*4L by 4L)
       seed(xs)
-      launch(src,dst,cols,rows,gap=2)
+      launch(src,dst,cols,rows,gap=gap)
       var reads = Vector.empty[(Long,Int)]
       var writes = Vector.empty[(Long,Int)]
       var rCount, wCount, bCount, ticks = 0
@@ -193,6 +193,13 @@ class DmaIntegrationSpec extends AnyFlatSpec with ChiselSim {
         i.done.expect(false.B)
         if (high(i.arFire)) reads :+= (i.arAddr.peek().litValue.toLong, i.arLen.peek().litValue.toInt+1)
         if (high(i.awFire)) writes :+= (i.awAddr.peek().litValue.toLong, i.awLen.peek().litValue.toInt+1)
+        if (gap == 0) {
+          if (high(i.rFire) && rCount+1 == sizes.take(bCount+1).sum) {
+            i.awFire.expect(true.B)
+            i.wFire.expect(true.B)
+          }
+          if (high(i.bFire)) i.arFire.expect((bCount+1 < sizes.size).B)
+        }
         if (high(i.rFire)) rCount += 1
         if (high(i.wFire)) wCount += 1
         if (high(i.bFire)) bCount += 1
@@ -215,6 +222,13 @@ class DmaIntegrationSpec extends AnyFlatSpec with ChiselSim {
       t.copy(s,d,20,2,Seq(2,2,16,16,4))
       t.copy(base+256,base+512,1,1,Seq(1))
       t.copy(base+256,base+512,17,1,Seq(16,1))
+    }
+  }
+
+  it should "handoff on both response edges with zero gap" in {
+    simulate(new DmaIntegrationHarness("v0",0,0)) { c =>
+      val t = new Driver(c)
+      t.copy(base+256,base+512,33,1,Seq(16,16,1),gap=0)
     }
   }
 
@@ -306,8 +320,9 @@ class DmaIntegrationSpec extends AnyFlatSpec with ChiselSim {
               i.cpuRun.expect(8.U)
               i.forced.expect(true.B)
             } else {
-              // The last uncontested CPU grant sets preferDma.
-              assert(ties == 0)
+              // First AR follows a CPU grant. AW now competes on RLAST,
+              // when round robin gives the CPU the first turn.
+              assert(ties == (if (grants == 0) 0 else 1))
               i.forced.expect(false.B)
             }
             ties = 0

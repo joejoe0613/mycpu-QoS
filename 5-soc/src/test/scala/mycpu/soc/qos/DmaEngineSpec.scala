@@ -34,7 +34,9 @@ class DmaEngineSpec extends AnyFlatSpec with ChiselSim {
       c.io.error.expect(false.B)
       c.clock.step()
     }
+    private var zero = false
     def start(n: Int, gap: Int = 0, s: Long = base, d: Long = dst, rows: Int = 1): Unit = {
+      zero = gap == 0
       cmd.ready.expect(true.B)
       cmd.bits.src.poke(s.U)
       cmd.bits.dst.poke(d.U)
@@ -81,13 +83,18 @@ class DmaEngineSpec extends AnyFlatSpec with ChiselSim {
         a.r.bits.last.poke((i == n-1).B)
         a.r.bits.resp.poke((if (i == err) 2 else 0).U)
         a.r.ready.expect(true.B)
-        quiet()
+        if (zero && i == n-1 && err < 0) {
+          a.aw.valid.expect(true.B)
+          a.w.valid.expect(true.B)
+          a.w.bits.data.expect(data(s).U)
+          a.w.bits.last.expect((n == 1).B)
+        } else quiet()
         tick()
         a.r.valid.poke(false.B)
       }
     }
     def write(s: Long, d: Long, n: Int, awAt: Int = 0, stalls: Set[Int] = Set.empty,
-              delay: Int = 0, error: Boolean = false): Unit = {
+              delay: Int = 0, error: Boolean = false, next: Boolean = false): Unit = {
       var beat = 0
       var cycle = 0
       while (cycle <= awAt || beat < n) {
@@ -110,10 +117,12 @@ class DmaEngineSpec extends AnyFlatSpec with ChiselSim {
       a.aw.ready.poke(false.B)
       a.w.ready.poke(false.B)
       for (i <- 0 to delay) {
-        quiet()
         a.b.valid.poke((i == delay).B)
         a.b.bits.resp.poke((if (error) 2 else 0).U)
         a.b.ready.expect(true.B)
+        a.ar.valid.expect((next && i == delay && zero && !error).B)
+        a.aw.valid.expect(false.B)
+        a.w.valid.expect(false.B)
         tick()
       }
       a.b.valid.poke(false.B)
@@ -193,7 +202,7 @@ class DmaEngineSpec extends AnyFlatSpec with ChiselSim {
       t.finish(error=true)
       t.start(17)
       t.read(base,16)
-      t.write(base,dst,16)
+      t.write(base,dst,16,next=true)
       t.gap(0)
       t.read(base+64,1)
       t.write(base+64,dst+64,1)

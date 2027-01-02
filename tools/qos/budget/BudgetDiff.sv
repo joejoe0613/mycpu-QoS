@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Replay each transaction once per implementation, with independent stalls.
+// One lane of tb_diff. The lane selector is constant at elaboration.
 `include "axi/typedef.svh"
 module BudgetDiff (
   input logic clock, reset, use_ref, wr, av, wv, wl, br, rr, dar, dwr, drvalid, drlast, dbvalid,

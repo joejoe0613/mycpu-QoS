@@ -225,14 +225,27 @@ recompute an offered payload from a live limit.
 | Stalled last W | D2 changes WLAST on acceptance | Hold all offered bits stable through READY |
 | Transaction timing | Reference can queue addresses | Serialize fragments and compare ordered transfers. Check SoC timing separately. |
 
-**Open timing issue for integration.** At commit c815628, DmaEngine enters
-write after accepted final R and enters issue after B. With GAP=0 this adds
-one cycle at each original direction change, as modeled in Task 2.
-The project requires same-edge handoff for successful back-to-back copies.
-Test this independently of internal fragment handoff. Check forwarding of
-the just-returned word on a single-beat copy and suppress speculative requests
-on error, stop or end of work. Record any measured prediction differences
-in model-errors.md. Keep the original prediction unchanged.
+### DMA handoff at zero gap
+
+[DmaEngine](../../5-soc/src/main/scala/mycpu/soc/qos/DmaEngine.scala)
+offers AW and the first W on a successful RLAST transfer. A one-word burst
+forwards RDATA directly. AW and W can stall independently. On a successful
+B transfer it offers the next AR if work remains, including repeat. STOP
+prevents a new transaction but preserves an already offered AR. A failed
+read suppresses the write and a failed B suppresses the next read.
+
+Run `bash tools/qos/run_dma_integration.sh` and open
+`gtkwave build/qos/dma-integration/handoff.{vcd,gtkw}` in Bash.
+With H=0 and w=0, the 33-word copy uses 16+16+1 beats. The last R of each
+burst coincides with AW and the first W. The first two B transfers coincide
+with AR. First AR to final B takes 66 cycles. The CSV counts 71 cycles
+from START through BUSY deassertion, including setup and completion.
+The VCD checker also verifies the copy, stop, V0 and V1 cases.
+
+The Task 2 prediction retains the two direction-change delays modeled at
+c815628. Keep it frozen. Refresh RTL measurements and timing calibration
+before drawing performance conclusions and report prediction errors in
+`model-errors.md`.
 
 ### Reproduction and handoff
 
@@ -500,19 +513,26 @@ indicate a counter update, not a W beat or a new DMA descriptor.
 Run from the repo root with the pinned submodules initialized.
 
 ```bash
+# Standalone simultaneous comparison (quick smoke or full evidence)
+make -C tools/qos/ref diff-quick
+make -C tools/qos/ref diff
+
+# Broader regressions, including the same comparison
 bash tools/qos/run_budget.sh quick
 bash tools/qos/run_budget.sh full
 ```
 
-Quick runs the two budget suites and one 1024-transaction grid. Full adds
+The budget runner in quick mode runs the two budget suites and one 1024-transaction grid. Full adds
 the 4B and 4C regressions and runs 10 seeds of 100000 original transactions.
 Both modes overwrite build/qos/budget outputs. Use the full run for evidence.
 The runner emits the V2s SystemVerilog and uses Verilator with assertions.
-A 4096-cycle timeout applies to each replay. The accepted payload and count
+A 4096-cycle timeout applies to each transaction. The accepted payload and count
 checks are independent of timing.
 
 Each seed permutes all 1024 direction × cache × LEN × limit combinations
-before random sampling. The driver holds the limit through both replays.
+before random sampling. [tb_diff.sv](../../tools/qos/ref/tb_diff.sv) records
+coverage for each seed. The driver holds the request parameters until
+both lanes finish.
 It varies address and W readiness independently, inserts R/B source delays
 and applies independent R/B backpressure. DMA W remains continuous. Both
 the pinned splitter and Chisel run against the same ordered data and
@@ -527,7 +547,12 @@ events with identical enable, byte, budget and period inputs. Each cycle
 checks period, balance, spent and debit eligibility. P is 256 and read/write
 quotas are 100/132 bytes. This compares the splitter and counters separately.
 The timing of an entire reference AXI-RT unit is outside this comparison.
-The cycle column includes both sequential replays and idle drain edges.
+The cycle column counts shared clocks, including the idle drain edge.
+The C++ driver compares ordered responses, addresses and W beats across
+lanes. The SV assertions check AxSIZE, AxBURST and AxCACHE on each transfer.
+For a reference split, check WLAST per lane and compare W data and masks
+directly. For a reference rejection, check SLVERR and zero downstream
+transfers on that lane and check the whole burst on the port.
 Do not use it as a throughput measurement.
 
 - diff.csv records per-seed counts and distinguishes accepted and debited

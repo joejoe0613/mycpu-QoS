@@ -89,17 +89,33 @@ private[qos] class DmaEngineCore(ramBase: BigInt, ramBytes: BigInt) extends Modu
     x.id := 0.U
   }
 
-  a.ar.valid := phase === Phase.issue && plan.valid
-  plan.ready := phase === Phase.issue && a.ar.ready
-  address(a.ar.bits, plan.bits.src, plan.bits.beats)
+  // The registered phase still owns the retiring response. Offer the
+  // successor independently of its READY, including under arbitration stalls.
   a.r.ready := phase === Phase.read
-  a.aw.valid := phase === Phase.write && !awDone
-  address(a.aw.bits, pair.dst, pair.beats)
-  a.w.valid := phase === Phase.write && !wDone
-  a.w.bits.data := words(index)
-  a.w.bits.strb := 15.U
-  a.w.bits.last := finalBeat
   a.b.ready := phase === Phase.response
+  private val badR = badRead || a.r.bits.resp =/= Axi4.Okay.U || a.r.bits.id.orR
+  private val badB = a.b.bits.resp =/= Axi4.Okay.U || a.b.bits.id.orR
+  private val earlyW = !gapCycles.orR && a.r.fire && a.r.bits.last && finalBeat && !badR
+  private val earlyAr = !gapCycles.orR && a.b.fire && !badB && !release
+  private val offerAr = phase === Phase.issue || earlyAr
+  a.ar.valid := offerAr && plan.valid
+  plan.ready := offerAr && a.ar.ready
+  address(a.ar.bits, plan.bits.src, plan.bits.beats)
+  a.aw.valid := earlyW || (phase === Phase.write && !awDone)
+  address(a.aw.bits, pair.dst, pair.beats)
+  a.w.valid := earlyW || (phase === Phase.write && !wDone)
+  // A one-word burst has not reached words(0) yet on the RLAST edge.
+  private val single = pair.beats === 1.U
+  a.w.bits.data := Mux(earlyW, Mux(single, a.r.bits.data, words(0)), words(index))
+  a.w.bits.strb := 15.U
+  a.w.bits.last := Mux(earlyW, single, finalBeat)
+
+  private def acceptRead(): Unit = {
+    pair := plan.bits
+    index := 0.U
+    badRead := false.B
+    phase := Phase.read
+  }
 
   switch(phase) {
     is(Phase.idle) {
@@ -109,28 +125,24 @@ private[qos] class DmaEngineCore(ramBase: BigInt, ramBytes: BigInt) extends Modu
       when(planner.io.rejected) {
         phase := Phase.idle
       }.elsewhen(a.ar.fire) {
-        pair := plan.bits
-        index := 0.U
-        badRead := false.B
-        phase := Phase.read
+        acceptRead()
       }
     }
     is(Phase.read) {
       // Drain the burst through RLAST even on an earlier RRESP failure.
       when(a.r.fire) {
-        val bad = badRead || a.r.bits.resp =/= Axi4.Okay.U || a.r.bits.id.orR
         words(index) := a.r.bits.data
         when(a.r.bits.last) {
-          when(bad || !finalBeat) {
+          when(badR || !finalBeat) {
             fail := true.B
           }.otherwise {
-            index := 0.U
-            awDone := false.B
-            wDone := false.B
-            phase := Phase.write
+            index := Mux(a.w.fire && !single, 1.U, 0.U)
+            awDone := a.aw.fire
+            wDone := a.w.fire && single
+            phase := Mux(a.aw.fire && a.w.fire && single, Phase.response, Phase.write)
           }
         }.otherwise {
-          badRead := bad || finalBeat
+          badRead := badR || finalBeat
           when(!finalBeat) { index := index + 1.U }
         }
       }
@@ -148,7 +160,7 @@ private[qos] class DmaEngineCore(ramBase: BigInt, ramBytes: BigInt) extends Modu
     }
     is(Phase.response) {
       when(a.b.fire) {
-        when(a.b.bits.resp =/= Axi4.Okay.U || a.b.bits.id.orR) {
+        when(badB) {
           fail := true.B
         }.otherwise {
           complete := pair.last
@@ -157,6 +169,8 @@ private[qos] class DmaEngineCore(ramBase: BigInt, ramBytes: BigInt) extends Modu
           }.elsewhen(gapCycles.orR) {
             remaining := gapCycles
             phase := Phase.gap
+          }.elsewhen(a.ar.fire) {
+            acceptRead()
           }.otherwise {
             phase := Phase.issue
           }

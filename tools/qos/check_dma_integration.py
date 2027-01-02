@@ -52,7 +52,7 @@ def read_trace(name, pattern):
     if name.startswith("v"):
         keys = ("clock start busy inWindow cpu_ar_valid cpuStart arValid awValid "
                 "cpuRun forced dmaStart arFire rFire awFire wFire bFire done err")
-    elif name == "copy":
+    elif name in ("copy", "handoff"):
         keys = ("clock start busy arFire arAddr arLen rFire awFire awAddr awLen "
                 "wFire bFire done irq err")
     else:
@@ -69,7 +69,7 @@ def read_trace(name, pattern):
 def check(name, pattern):
     rows = read_trace(name, pattern)
     start = [n for n, x in enumerate(rows) if x["start"]]
-    require(len(start) == dict(copy=3, stop=2, v0=1, v1=1)[name], name + " starts")
+    require(len(start) == dict(handoff=1, copy=3, stop=2, v0=1, v1=1)[name], name + " starts")
     if name == "stop":
         invalid = rows[start[0]:start[1]]
         require(any(x["err"] for x in invalid) and not any(x["dmaStart"] for x in invalid),
@@ -79,7 +79,7 @@ def check(name, pattern):
     b = next(n for n in range(a+1,len(rows)) if not rows[n]["busy"])
     job = rows[a:b+1]
     count = lambda k: sum(x[k] for x in job)
-    sizes = dict(copy=[2,2,16,16,4], stop=[16,1,16], v0=[4], v1=[4])[name]
+    sizes = dict(handoff=[16,16,1], copy=[2,2,16,16,4], stop=[16,1,16], v0=[4], v1=[4])[name]
     for channel in ("ar","aw"):
         observed = [x[channel+"Len"]+1 for x in job if x[channel+"Fire"]]
         require(observed == sizes, f"{name} {channel} {observed}")
@@ -89,6 +89,14 @@ def check(name, pattern):
     if name == "stop":
         require(any(x["stop"] and x["wStall"] for x in job) and not job[-1]["done"],
                 "Expected stop in stalled W and no second completion")
+    if name == "handoff":
+        edges = lambda key: [j for j, x in enumerate(job) if x[key]]
+        ar, aw, r, w, resp = map(edges, ("arFire", "awFire", "rFire", "wFire", "bFire"))
+        require(aw == [r[15], r[31], r[32]] == [w[0], w[16], w[32]], "RLAST to AW/W")
+        require(resp[:-1] == ar[1:], "B to AR")
+        require(resp[-1] - ar[0] == 66, "Unexpected bubbles at H=0")
+        print(f"PASS handoff AW/W ns {[job[j]['ns'] for j in aw]}, "
+              f"B/AR ns {[job[j]['ns'] for j in ar[1:]]}, 66 cycles")
     require(count("forced") == (2 if name == "v1" else 0), name + " forced")
     if name == "v1":
         require(sum(x["cpuStart"] and x["inWindow"] and x["arValid"] for x in job) == 3,
@@ -102,7 +110,7 @@ def check(name, pattern):
 
 
 out.mkdir(parents=True, exist_ok=True)
-results = [check(k,v) for k,v in (("copy","copy-rows"),("stop","reject-overlap"),
+results = [check(k,v) for k,v in (("handoff","handoff-on-both"),("copy","copy-rows"),("stop","reject-overlap"),
                                  ("v0","reads-in-v0"),("v1","reads-in-v1"))]
 with (out/"dma-integration.csv").open("w", newline="") as f:
     writer = csv.writer(f, lineterminator="\n")

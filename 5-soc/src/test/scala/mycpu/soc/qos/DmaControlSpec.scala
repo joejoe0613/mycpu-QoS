@@ -73,6 +73,8 @@ class DmaControlSpec extends AnyFlatSpec with ChiselSim {
       a.ar.ready.poke(false.B)
     }
     def read(err: Boolean = false): Unit = {
+      a.aw.ready.poke(false.B)
+      a.w.ready.poke(false.B)
       a.r.bits.resp.poke((if (err) 2 else 0).U)
       a.r.valid.poke(true.B)
       a.r.ready.expect(true.B)
@@ -80,6 +82,8 @@ class DmaControlSpec extends AnyFlatSpec with ChiselSim {
       a.r.valid.poke(false.B)
     }
     def write(offset: Int = 0): Unit = {
+      a.aw.ready.poke(true.B)
+      a.w.ready.poke(true.B)
       a.aw.valid.expect(true.B)
       a.aw.bits.addr.expect((dst+offset).U)
       a.w.valid.expect(true.B)
@@ -140,6 +144,41 @@ class DmaControlSpec extends AnyFlatSpec with ChiselSim {
       clear()
       status(false,false,false)
       step()
+    }
+  }
+
+  it should "forward a single word and restart on B until STOP" in {
+    simulate(dut) { c =>
+      val t = new Driver(c)
+      import t._
+      i.repeatCopy.poke(true.B)
+      launch()
+      waitAr()
+      ar()
+      a.ar.ready.poke(true.B)
+      for (k <- 0 until 2) {
+        a.r.bits.resp.poke(0.U)
+        a.r.bits.data.poke((41+k).U)
+        a.r.valid.poke(true.B)
+        a.r.ready.expect(true.B)
+        a.aw.valid.expect(true.B)
+        a.aw.bits.addr.expect(dst.U)
+        a.w.valid.expect(true.B)
+        a.w.bits.data.expect((41+k).U)
+        a.w.bits.last.expect(true.B)
+        step()
+        a.r.valid.poke(false.B)
+        i.stop.poke((k == 1).B)
+        a.b.bits.resp.poke(0.U)
+        a.b.valid.poke(true.B)
+        a.b.ready.expect(true.B)
+        a.ar.valid.expect((k == 0).B)
+        if (k == 0) a.ar.bits.addr.expect(src.U)
+        step()
+        a.b.valid.poke(false.B)
+        status(k == 0,true,false)
+      }
+      quiet()
     }
   }
 
