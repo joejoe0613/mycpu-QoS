@@ -174,6 +174,8 @@ lazy val soc = (project in file("5-soc"))
   .settings(mycpuSettings)
   .settings(
     name := "mycpu-soc",
+    // soc/test discovers the four DMA suites individually. Keep the aggregate for testOnly.
+    Test / test / testOptions += Tests.Filter(_ != "mycpu.soc.qos.DmaSpec"),
     // spec options given to sbt as -Dmycpu.t5.<name>=<value> reach the forked test JVM
     Test / javaOptions ++= sys.props.toSeq.collect { case (k, v) if k.startsWith("mycpu.t5.") => s"-D$k=$v" }
   )

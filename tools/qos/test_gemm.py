@@ -18,9 +18,15 @@ class Gemm(unittest.TestCase):
 
     def test_bytes(self):
         def corrupt(s):
-            return re.sub(r"w_bytes= *5120", "w_bytes=5116", s)
+            return re.sub(r"w_bytes= *147456", "w_bytes=147452", s)
         with self.assertRaises(ValueError):
             verify("v1", self.marks, corrupt(self.stdout), corrupt(self.stderr))
+
+    def test_checksum(self):
+        for key in ("perf: gemm mode=0", "perf: gemm mode=1"):
+            text = self.stdout.replace(key + " checksum=", key + " checksum=9")
+            with self.assertRaises(ValueError):
+                verify("v1", self.marks, text, self.stderr)
 
     def test_marks(self):
         with self.assertRaises(ValueError):

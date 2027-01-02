@@ -45,7 +45,11 @@ I checked [43 settings](calibration.json) with two idle and eight streaming meas
 
 With H=2, w=0, guard=0 and a maximum measured V1 streaming interrupt latency of 172 cycles, the lead estimate was `2 + 16 × (1 + 0) + 0 + 172 = 190` cycles. The next model checks use 182, 190 and 198 cycles. The [430 phase rows](../../results/qos/phase.csv) and [109,000 access records](../../results/qos/cpu-profile.csv) were rechecked in this regression. The 1,932 planned grid runs remain separate from calibration.
 
-### Tiled GEMM
+### Initial 16×16 GEMM experiment
+
+These historical counters cover the original smoke test. The
+[64×64 workload](programs.md#tiled-gemm-and-task-3-regression) has a
+different matrix size, data generator, and transfer schedule.
 
 The CPU computed four 8×8 output tiles for a 16×16 matrix multiply. DMA packed strided inputs and scattered the outputs. Prefetch overlapped the next A tile transfer with computation using the other bank. Each mode transferred 1,280 beats in each direction and wrote 5,120 bytes. The host verified 256 cells per mode and policy.
 

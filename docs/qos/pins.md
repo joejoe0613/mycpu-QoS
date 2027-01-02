@@ -4,7 +4,7 @@
 
 | Item | Revision |
 | --- | --- |
-| Repository | [joejoe0613/ca2026-mycpu-qos](https://github.com/joejoe0613/ca2026-mycpu-qos) |
+| Repository | [joejoe0613/mycpu-QoS](https://github.com/joejoe0613/mycpu-QoS) |
 | Branch at measurement | `integrate-t5` |
 | `base_commit` (completed T5) | `9905a5533800631d32db256c94b0cffd582edd4c` |
 | Upstream MyCPU | `sysprog21/ca2026-mycpu` at `2fa9cfd` |

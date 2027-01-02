@@ -14,8 +14,27 @@ OUT = ROOT / "build/qos/gemm"
 COUNTS = re.compile("QOS_COUNTS " + " ".join(k + r"= *(\d+)" for k in FIELDS))
 
 
-def oracle(i, j):
-    return sum(((7*i + 3*k + 1) % 17) * ((5*k + 11*j + 2) % 19) for k in range(16))
+N, T = 64, 16
+MASK = (1 << 32) - 1
+# Two inputs per (i,j,k), one output per (i,j). Each row is 64-byte aligned.
+TILES = (N//T)**2 * (2*(N//T) + 1)
+BURSTS = TILES * T
+BEATS = BURSTS * T
+
+
+def oracle():
+    x = 1
+    values = []
+    for _ in range(2*N*N):
+        x = (1664525*x + 1013904223) & MASK
+        values.append(x)
+    a, b = values[:N*N], values[N*N:]
+    return [sum(a[i*N+k] * b[k*N+j] for k in range(N)) & MASK
+            for i in range(N) for j in range(N)]
+
+
+CELLS = oracle()
+CHECKSUM = sum(CELLS) & MASK
 
 
 def verify(policy, marks, stdout, stderr):
@@ -30,19 +49,21 @@ def verify(policy, marks, stdout, stderr):
         if not match or not lines or not lines.pop(0).startswith("perf: hpm "):
             raise ValueError(f"bad report for {policy} mode {mode}")
         hw = dict(zip(FIELDS, map(int, match.groups())))
-        targets = dict(cycles=row["mark_cycles"], dma_starts=256, r_beats=1280,
-                       w_beats=1280, w_bytes=5120, b=128)
+        targets = dict(cycles=row["mark_cycles"], dma_starts=2*BURSTS, r_beats=BEATS,
+                       w_beats=BEATS, w_bytes=4*BEATS, b=BURSTS)
         if policy == "v0":
             targets["forced"] = 0
         if not hw["cpu_starts"] or any(hw[k] != v for k, v in targets.items()):
             raise ValueError(f"{policy} mode {mode}: inconsistent counters {hw}")
-        for i in range(16):
-            for j in range(16):
-                want = f"perf: cell {mode} {i} {j} {oracle(i,j)}"
+        for i in range(N):
+            for j in range(N):
+                want = f"perf: cell {mode} {i} {j} {CELLS[i*N+j]}"
                 if not lines or lines.pop(0) != want:
                     raise ValueError(f"{policy}: missing or incorrect {want}")
-        row.update(mode=("serial", "prefetch")[mode], **hw)
-    if lines != expected:
+        if not lines or lines.pop(0) != f"perf: gemm mode={mode} checksum={CHECKSUM}":
+            raise ValueError(f"{policy}: checksum mismatch in mode {mode}")
+        row.update(checksum=CHECKSUM, cells=N*N, mode=("serial", "prefetch")[mode], **hw)
+    if lines != expected or expected != [f"checksum={CHECKSUM}"]:
         raise ValueError(f"{policy}: guard check or console mismatch")
     return rows
 
@@ -55,6 +76,6 @@ if __name__ == "__main__":
         data = [(OUT / f"{p}.{ext}").read_text() for ext in ("marks", "stdout", "stderr")]
         for result in verify(p, *data):
             results.append(result)
-            print(f"PASS {p} {result['mode']} cells=256 cycles={result['cycles']} "
+            print(f"PASS {p} {result['mode']} cells={N*N} checksum={CHECKSUM} cycles={result['cycles']} "
                   f"cpu_wait={result['cpu_wait']} dma_wait={result['dma_wait']}")
     write(target, results)

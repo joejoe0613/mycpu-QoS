@@ -234,22 +234,38 @@ from scheduled release, and write_B_per_cycle uses accepted DMA W bytes.
 
 ## Tiled GEMM and Task 3 regression
 
-Run `bash tools/qos/run_gemm.sh` to test Forward RV32IM with H=2, w=0,
-synchronous RAM, tick divisor 1 and MARK counters on both policies.
-The CPU multiplies two unsigned 16 by 16 matrices. External rows have
-three padding words. DMA packs A (8 by 16) and B (16 by 8), then scatters
-C (8 by 8). All buffers start on page boundaries. One output tile uses
-32 read bursts and 32 write bursts. Four tiles transfer 1,280 words in
-each direction, with 128 B responses and 5,120 written bytes per mode.
+Run `bash tools/qos/run_gemm.sh` from the repo root for Forward RV32IM
+with H=2, w=0, synchronous RAM and MARK counters on V0 and V1. The runner
+first compares [the host reference](../../tools/qos/gemm-host.c) with
+[expected.txt](../../software/programs/qos-gemm/expected.txt).
 
-The serial mode waits for each DMA. The prefetch mode starts the next
-A transfer into the inactive bank before computing the current tile.
-B loads and C stores remain synchronous. Both modes include register
-programming and polling in their MARK interval. Guards, input integrity
-and UART output are checked outside it. The host recomputes every dot
-product and checks MARK, HPM and DMA counts. See build/qos/gemm/gemm.csv.
-Compare serial and prefetch within each policy. This workload does not
-establish a real-time bound or require a speedup.
+```bash
+mkdir -p build
+cc -std=c11 -O2 -o build/qos-gemm-host tools/qos/gemm-host.c
+build/qos-gemm-host
+```
+
+Starting with x=1, advance x = 1664525*x + 1013904223 before storing each
+word. Fill A, then B, in row-major order without resetting x. All arithmetic
+wraps modulo 2^32. Each 64×64 product sums to **1758527488** modulo 2^32.
+
+For each 16×16 output tile, the CPU accumulates four tile products. In
+serial mode the DMA loads both operands before each product. In prefetch
+mode it loads the next A tile while the CPU computes rows 0–7 and the next
+B tile during rows 8–15. Each transfer must report DONE before the next
+descriptor or bank switch. The DMA writes C after all four products.
+
+Each MARK interval covers 128 input tiles and 16 output tiles. Each tile
+has 16 aligned rows of 16 words. Expect 2,304 read and 2,304 write bursts,
+36,864 beats each way, 147,456 written bytes and 2,304 B responses.
+Initialization, canary checks, input rechecks and printing are outside
+MARK. [The checker](../../tools/qos/check_gemm.py) verifies every output
+word, both checksums, HPM and DMA counts. Inspect `build/qos/gemm/gemm.csv`
+and run `python3 -B tools/qos/test_gemm.py` to exercise rejection cases.
+
+Run `sbt -batch 'soc/testOnly mycpu.soc.qos.DmaSpec'` for the planner,
+engine, control and integration tests. Run `python3 -B scripts/qos/check_bench.py`
+to compare committed B0 and idle V1 tables without changing either.
 
 Run the following from the repository root with the T5 prerequisites
 and the same compiler and build settings as B0. Run one suite at a time.
@@ -276,6 +292,6 @@ v1-bench-w1.csv. Each file is copied immediately after its run. The
 comparator removes only the V1 tag, matches 60 unique keys per wait
 setting and requires exit zero and exact equality of cycles, instret,
 hpm_cycles, hpm_instret and hpm1 through hpm8. Run
-`python3 -B scripts/qos/check_regression.py bench` to recheck the saved
+`python3 -B scripts/qos/check_bench.py --fresh` to recheck the saved
 pair. Inspect comparison.csv for differences in B0 to V1 order.
 The comparator unit tests use temporary fixtures and do not measure RTL.

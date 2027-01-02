@@ -41,7 +41,7 @@ bench() {
         run "bench-w$w" make "${common[@]}" QOS=v1 RAM_WAIT="$w" bench
         cp "$PWD/build/bench/t5.csv" "$out/v1-bench-w$w.csv"
     done
-    run compare python3 -B scripts/qos/check_regression.py bench
+    run compare python3 -B scripts/qos/check_bench.py --fresh
 }
 
 audit() {
